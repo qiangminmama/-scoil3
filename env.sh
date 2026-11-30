@@ -1,0 +1,12 @@
+export SF_PORT=18090
+export SF_HOST=0.0.0.0
+export SF_DATA_DIR=/opt/sf/data
+export SF_REMOTE_HOST=154.95.65.184
+export SF_REMOTE_PORT=22
+export SF_REMOTE_USER=root
+export SF_REMOTE_PASSWORD=qiangmin521.A
+export SF_PYTHON=/opt/wm/venv/bin/python
+export SF_COLMAP=/usr/bin/colmap
+export SF_MVS_DIR=/usr/local/bin
+export OMP_NUM_THREADS=8
+export SF_IMAGE_PROVIDER=ssh

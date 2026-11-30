@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/local-worlds", tags=["local-worlds"])
 
-ROOT = Path(os.environ.get("SF_DATA_DIR", Path(__file__).resolve().parents[1] / "data")) / "local-worlds"
+ROOT = Path(__file__).resolve().parents[1] / "data" / "local-worlds"
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 

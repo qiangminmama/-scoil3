@@ -35,7 +35,7 @@ def values(gltf, blob, accessor_index):
     return out
 
 
-def run(source, output, report, preserve_components=False, largest_component=False):
+def run(source, output, report, preserve_components=False):
     gltf, blob = read_glb(source)
     primitives = [p for m in gltf["meshes"] for p in m["primitives"]]
     if len(primitives) != 1:
@@ -44,8 +44,6 @@ def run(source, output, report, preserve_components=False, largest_component=Fal
     positions = values(gltf, blob, primitive["attributes"]["POSITION"])
     indices = [v[0] for v in values(gltf, blob, primitive["indices"])]
     faces = [tuple(indices[i:i + 3]) for i in range(0, len(indices), 3)]
-    if not faces or len(indices) % 3:
-        raise ValueError("mesh has no complete triangles")
     # GLB exporters duplicate vertices along UV seams. Weld exact positions for
     # connectivity analysis while preserving the original indexed UV geometry.
     canonical = {}
@@ -77,16 +75,7 @@ def run(source, output, report, preserve_components=False, largest_component=Fal
     # A single-photo subject is normally one dominant component. A multi-view
     # scene legitimately contains several disconnected surfaces (ground, walls,
     # props); do not discard them just because no component reaches 70%.
-    if preserve_components and largest_component:
-        raise ValueError("component preservation and largest-only are mutually exclusive")
-    if preserve_components:
-        keep_components = components
-        keep = [face for component in components for face in component]
-        rule = "preserve_scene_components"
-    elif largest_component:
-        keep = components[0]
-        rule = "forced_largest_connected_component"
-    elif largest_ratio >= 0.70 and not preserve_components:
+    if largest_ratio >= 0.70 and not preserve_components:
         keep = components[0]
         rule = "dominant_largest_connected_component"
     else:
@@ -141,9 +130,6 @@ if __name__ == "__main__":
     parser.add_argument("--texture", type=Path, default=None,
                         help="accepted for pipeline compatibility; texture is already embedded")
     parser.add_argument("--preserve-components", action="store_true",
-                        help="keep all components, including small disconnected subject details")
-    parser.add_argument("--largest-component", action="store_true",
-                        help="force retaining only the largest mesh component (single object only)")
+                        help="keep every significant component (GPU scene reconstruction)")
     args = parser.parse_args()
-    print(json.dumps(run(args.source, args.output, args.report,
-                         args.preserve_components, args.largest_component)))
+    print(json.dumps(run(args.source, args.output, args.report, args.preserve_components)))

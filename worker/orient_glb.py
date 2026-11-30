@@ -1,4 +1,4 @@
-"""Apply the Scoil3 canonical upright orientation to a GLB scene."""
+"""Apply the SpatialForge canonical upright orientation to a GLB scene."""
 
 import json
 import struct
@@ -19,7 +19,7 @@ def main(path: Path):
 
     asset = document.setdefault("asset", {})
     extras = asset.setdefault("extras", {})
-    if extras.get("scoil3CoordinateSystem") == "canonical-upright-rx180":
+    if extras.get("spatialforgeCoordinateSystem") == "canonical-upright-rx180":
         return
 
     # OpenMVS results in this pipeline use the opposite vertical orientation
@@ -29,9 +29,9 @@ def main(path: Path):
     nodes = document.setdefault("nodes", [])
     scene = document.setdefault("scenes", [{}])[document.get("scene", 0)]
     roots = list(scene.get("nodes", []))
-    nodes.append({"name": "Scoil3_Upright", "matrix": rotation, "children": roots})
+    nodes.append({"name": "SpatialForge_Upright", "matrix": rotation, "children": roots})
     scene["nodes"] = [len(nodes) - 1]
-    extras["scoil3CoordinateSystem"] = "canonical-upright-rx180"
+    extras["spatialforgeCoordinateSystem"] = "canonical-upright-rx180"
 
     encoded = json.dumps(document, separators=(",", ":")).encode()
     encoded += b" " * ((4 - len(encoded) % 4) % 4)

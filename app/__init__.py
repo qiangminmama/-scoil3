@@ -1,1 +1,1 @@
-"""Scoil3 rebuild: local orchestration, remote inference."""
+"""SpatialForge rebuild: local orchestration, remote inference."""

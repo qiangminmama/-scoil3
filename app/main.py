@@ -3,24 +3,19 @@ import io
 import json
 import os
 import re
-import time
 import shlex
 import zipfile
 import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
-from threading import Event, Thread
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
-from dotenv import load_dotenv
-
-load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 from app.generated_views import (
     ANGLES,
@@ -28,19 +23,11 @@ from app.generated_views import (
     ImageGenerationError,
     create_views,
     gateway_reachable,
-    parallax_report,
-    save_views,
-    split_contact_sheet,
     ssh_views,
 )
 from app.store import Store
-from app.reference_input import INPUT_VERSION, prepare_reference
-from app import local_reconstruction
-from app import payments
 from app.remote import RemoteError
 from app.local_world import router as local_worlds_router
-from app.map_world import router as map_worlds_router
-from app.seva_views import router as seva_views_router
 from industrial_cad.models import BracketParameters
 from industrial_cad.models import DesignInstruction, DesignSession, feature_tree
 from industrial_cad.model_client import edit_with_model
@@ -50,33 +37,16 @@ from industrial_cad.sketch_recognition import create_envelope_document, recogniz
 
 ROOT = Path(os.environ.get("SF_DATA_DIR", Path(__file__).resolve().parents[1] / "data"))
 store = Store(ROOT)
-billing = payments.Billing(store)
 design_sessions = DesignSessions(ROOT)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    stop = Event()
-    if local_reconstruction.enabled():
-        Thread(target=local_reconstruction.run_worker, args=(store, stop), daemon=True).start()
-    try:
-        yield
-    finally:
-        stop.set()
+    yield
 
 
-app = FastAPI(title="Scoil3", version="0.1.0", lifespan=lifespan)
-
-
-@app.exception_handler(payments.BillingError)
-async def billing_error(_: Request, exc: payments.BillingError):
-    return JSONResponse(
-        status_code=exc.status,
-        content={"detail": str(exc), "code": exc.code, "balance": exc.balance},
-    )
+app = FastAPI(title="SpatialForge Rebuild", version="0.1.0", lifespan=lifespan)
 app.include_router(local_worlds_router)  # self-hosted reconstructions: /api/local-worlds/*
-app.include_router(map_worlds_router)
-app.include_router(seva_views_router)  # camera-consistent multi-view frame sets
 WEB = Path(__file__).resolve().parents[1] / "web"
 DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 KITS = ROOT / "kits"  # CC0 Kenney GLB asset kits (data/kits/<kit>/<model>.glb)
@@ -88,49 +58,6 @@ if (WEB.parent / "frontend/node_modules/three").is_dir():
     app.mount("/vendor/three", StaticFiles(directory=WEB.parent / "frontend/node_modules/three"), name="three")
 if DIST.exists():
     app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
-
-
-def queue_worker_status():
-    if local_reconstruction.enabled():
-        return {"online": True, "process_alive": True, "mode": "local", "seva": False}
-    now = time.time()
-    candidates = []
-    for path in ROOT.glob("runner-*.heartbeat.json"):
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            age = max(0, now - float(data.get("heartbeat_at", 0)))
-            if age <= 15:
-                data["age_seconds"] = int(age)
-                candidates.append(data)
-        except (OSError, ValueError, TypeError, json.JSONDecodeError):
-            continue
-    if not candidates:
-        return {"online": False, "process_alive": False, "mode": "remote", "target": "A",
-                "reason": "queue_runner_offline"}
-    newest = max(candidates, key=lambda item: item.get("heartbeat_at", 0))
-    process_alive = newest.get("age_seconds", 999) <= 15
-    return {
-        **newest,
-        "mode": "remote",
-        "process_alive": process_alive,
-        "online": process_alive and newest.get("status") in ("idle", "running"),
-        "target": newest.get("host", "A"),
-        # Runtime/model prerequisites are checked directly by the active runner.
-        "seva": newest.get("seva", False),
-        "mvs": newest.get("mvs", False),
-    }
-
-
-def billing_client(request: Request | None) -> str:
-    """Anonymous but stable browser identity used for credits and orders.
-
-    This is intentionally not authentication: a self-hosted single-tenant
-    install has no account system. Put a real login in front of it before
-    selling to mutually untrusted customers.
-    """
-    raw = (request.headers.get("x-sf-client") if request else "") or ""
-    raw = raw.strip()[:64]
-    return raw if re.fullmatch(r"[A-Za-z0-9._-]{6,64}", raw) else "anonymous"
 
 
 @app.get("/")
@@ -313,8 +240,8 @@ def remote_mesh_response(job_id: str, disposition: str):
     workspace = workspace or f"/root/spatialforge-rebuild/jobs/{job_id}"
     if row["request_key"].startswith("mvs-v1:"):
         remote_path = f"{workspace}/mvs/mesh.glb"
-    elif row["request_key"].startswith(("triposr-v1:", "seva-mvs-v1:")):
-        remote_path = f"{workspace}/output/0/mesh.glb" if row["request_key"].startswith("triposr-v1:") else f"{workspace}/mvs/mesh.glb"
+    elif row["request_key"].startswith("triposr-v1:"):
+        remote_path = f"{workspace}/output/0/mesh.glb"
     else:
         raise HTTPException(404, "Remote mesh path is unknown")
     local_path = ROOT / "outputs" / job_id / "mesh.glb"
@@ -333,7 +260,7 @@ def remote_mesh_response(job_id: str, disposition: str):
                 [str(Path(os.environ.get("SF_PUTTY_DIR", r"C:\Program Files\PuTTY")) / "pscp.exe"),
                  "-batch", "-pw", env["SF_REMOTE_PASSWORD"],
                  "-P", str(remote.port),
-                  "-hostkey", os.environ.get("SF_REMOTE_HOSTKEY", "SHA256:6sBj5Bm3V+zlayoAtgH2/LgsyfYSatpQt8i1W4TwX2Q"),
+                 "-hostkey", os.environ.get("SF_REMOTE_HOSTKEY", "SHA256:dXGjb3tKck8FaHv5e1Ffpexsq8mf0KI7/asrbp5RHRE"),
                  f"{remote.user}@{remote.host}:{remote_path}", str(local_path)],
                 stdout=open(os.environ.get("SF_PULL_LOG", str(ROOT / "pull.log")), "ab"),
                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
@@ -343,8 +270,8 @@ def remote_mesh_response(job_id: str, disposition: str):
             return FileResponse(
                 local_path,
                 media_type="model/gltf-binary",
-                filename=f"Scoil3-{job_id}.glb",
-                headers={"Cache-Control": "public, max-age=31536000, immutable"},
+                filename=f"SpatialForge-{job_id}.glb",
+                headers={"Cache-Control": "no-store"},
             )
         # not cached yet (or truncated partial) — client should retry shortly
         partial = local_path.stat().st_size if local_path.is_file() else 0
@@ -377,19 +304,10 @@ def _glb_intact(path: Path) -> bool:
 
 
 @app.get("/api/jobs/{job_id}/mesh")
-def mesh(job_id: str, remote: bool = False, lod: bool = False):
+def mesh(job_id: str, remote: bool = False):
     row, path = completed_mesh(job_id)
     if remote:
         return remote_mesh_response(job_id, "inline")
-    if lod:
-        preview = path.with_name("preview.glb")
-        if preview.is_file() and _glb_intact(preview):
-            return FileResponse(
-                preview,
-                media_type="model/gltf-binary",
-                filename=f"{job_id}-preview.glb",
-                headers={"Cache-Control": "public, max-age=31536000, immutable"},
-            )
     if path.is_file():
         try:
             intact = _glb_intact(path)
@@ -400,7 +318,7 @@ def mesh(job_id: str, remote: bool = False, lod: bool = False):
                 path,
                 media_type="model/gltf-binary",
                 filename=f"{job_id}.glb",
-                headers={"Cache-Control": "public, max-age=31536000, immutable"},
+                headers={"Cache-Control": "no-store"},
             )
         if intact is False:
             try:
@@ -425,7 +343,7 @@ def export_mesh(job_id: str):
             return FileResponse(
                 path,
                 media_type="model/gltf-binary",
-                filename=f"Scoil3-{job_id}.glb",
+                filename=f"SpatialForge-{job_id}.glb",
             )
     raise HTTPException(404, "Completed mesh is not available")
 
@@ -441,11 +359,7 @@ def mesh_texture(job_id: str):
 
 @app.get("/api/health")
 def health():
-    return {
-        "status": "ok",
-        "inference": "local-openmvs" if local_reconstruction.enabled() else "remote-only",
-        "queue_worker": queue_worker_status(),
-    }
+    return {"status": "ok", "inference": "remote-only"}
 
 
 class InquiryIn(BaseModel):
@@ -483,7 +397,7 @@ class AgentIn(BaseModel):
     assets: list = []                  # [{id, tags}] tagged reconstruction jobs
 
 
-SCENE_CONTRACT = """你是 Scoil3 的 3D 场景导演,根据用户提示词与当前场景状态输出 JSON。
+SCENE_CONTRACT = """你是 SpatialForge 的 3D 场景导演,根据用户提示词与当前场景状态输出 JSON。
 只输出一个 JSON 对象,禁止 Markdown 围栏和解释:{"ops":[...],"reply":"简短中文说明"}
 
 【生成全新场景】{"op":"layout_set","layout":{...SceneLayout...}}
@@ -733,7 +647,7 @@ def delete_scene(scene_id: str):
 
 
 @app.post("/api/jobs", status_code=202)
-def submit(http_request: Request, file: Annotated[UploadFile, File()]):
+def submit(file: Annotated[UploadFile, File()]):
     raw = file.file.read(25 * 1024**2 + 1)
     if len(raw) > 25 * 1024**2:
         raise HTTPException(413, "Maximum upload is 25 MiB")
@@ -757,91 +671,15 @@ def submit(http_request: Request, file: Annotated[UploadFile, File()]):
         tmp.write(content)
         temporary = Path(tmp.name)
     temporary.replace(path)
-    owner = billing_client(http_request)
-    charge_ref = f"single:{digest}"
-    charge_state = billing.reserve(owner, charge_ref, reason="single")
-    try:
-        return store.submit(f"triposr-v1:{digest}", client_id=owner)
-    except BaseException:
-        if charge_state == "charged":
-            billing.release(charge_ref)
-        raise
-
-
-@app.post("/api/seva-jobs", status_code=202)
-def submit_seva_reconstruction(http_request: Request, file: Annotated[UploadFile, File()]):
-    return _submit_seva(http_request, file)
-
-
-@app.post("/api/seva-view-jobs", status_code=202)
-def submit_seva_views(http_request: Request, file: Annotated[UploadFile, File()]):
-    """Generate exactly 24 reference-conditioned frames on A, without reconstruction."""
-    return _submit_seva(http_request, file, views_only=True)
-
-
-def _submit_seva(http_request: Request, file: UploadFile, *, views_only: bool = False):
-    kind = "seva-views-v1" if views_only else "seva-mvs-v1"
-    worker = queue_worker_status()
-    if local_reconstruction.enabled() or not worker.get("online"):
-        raise HTTPException(503, "SEVA 图生 3D 需要在线的 A 服务器 GPU Worker。")
-    if not worker.get("seva", False) or not worker.get("mvs", False):
-        raise HTTPException(503, "SEVA A 机运行环境或 CUDA COLMAP/OpenMVS 工具未就绪，请先检查 A 机环境。")
-    if (worker.get("host"), int(worker.get("port", 0))) != ("ip.fz8.suanlix.cn", 17348):
-        raise HTTPException(503, "24 视图生成只允许 A 服务器 Worker，请检查连接配置。")
-    raw = file.file.read(25 * 1024**2 + 1)
-    if len(raw) > 25 * 1024**2:
-        raise HTTPException(413, "图片不能超过 25 MiB。")
-    try:
-        content = prepare_reference(raw)
-    except (OSError, ValueError, Image.DecompressionBombError):
-        raise HTTPException(422, "无效图片：每边至少 256px，最大 24MP。") from None
-    # New preprocessing must not return an old failed or visually broken result.
-    digest = hashlib.sha256(INPUT_VERSION + content).hexdigest()
-    owner = billing_client(http_request)
-    with store.connect() as conn:
-        row = conn.execute(
-            "SELECT * FROM jobs WHERE request_key=? AND client_id=?", (f"{kind}:{digest}", owner)
-        ).fetchone()
-    if row:
-        if views_only and row["status"] in {"failed", "canceled"}:
-            return store.rebuild(row["id"])
-        return dict(row)
-    inputs = ROOT / "inputs"
-    inputs.mkdir(exist_ok=True)
-    path = inputs / f"{digest}.png"
-    with tempfile.NamedTemporaryFile(dir=inputs, delete=False) as tmp:
-        tmp.write(content)
-        temporary = Path(tmp.name)
-    temporary.replace(path)
-    charge_ref = f"{kind}:{digest}"
-    charged = billing.reserve(owner, charge_ref, reason="single")
-    try:
-        return store.submit(f"{kind}:{digest}", client_id=owner)
-    except BaseException:
-        if charged == "charged":
-            billing.release(charge_ref)
-        raise
+    return store.submit(f"triposr-v1:{digest}")
 
 
 @app.post("/api/reconstruction-jobs", status_code=202)
-def submit_reconstruction(http_request: Request, files: list[UploadFile] = File(...)):
-    return archive_reconstruction(files, client_id=billing_client(http_request))
+def submit_reconstruction(files: list[UploadFile] = File(...)):
+    return archive_reconstruction(files)
 
 
-def archive_reconstruction(files: list[UploadFile], *, preserve_png: bool = False,
-                           client_id: str | None = None, ref: str | None = None):
-    kind = "mvs-v1"
-    if local_reconstruction.enabled():
-        try:
-            local_reconstruction.executables()
-        except ValueError as exc:
-            raise HTTPException(503, str(exc)) from exc
-        kind = local_reconstruction.LOCAL_KIND
-    worker = queue_worker_status()
-    if not worker.get("online"):
-        raise HTTPException(503, "重建需要在线的 A 服务器 GPU Worker。")
-    if not worker.get("mvs", False):
-        raise HTTPException(503, "A 服务器 CUDA COLMAP/OpenMVS 工具链未就绪，请启动更新后的 runner 并确认 /opt/colmap-cuda 与 /opt/mvs-cuda。")
+def archive_reconstruction(files: list[UploadFile], *, preserve_png: bool = False):
     if not 3 <= len(files) <= 150:
         raise HTTPException(422, "Multi-view reconstruction requires 3 to 150 images")
     archive = io.BytesIO()
@@ -887,17 +725,7 @@ def archive_reconstruction(files: list[UploadFile], *, preserve_png: bool = Fals
         tmp.write(payload)
         temporary = Path(tmp.name)
     temporary.replace(path)
-    charge_ref = ref or f"recon:{digest}"
-    owner = client_id or "anonymous"
-    charge_state = billing.reserve(owner, charge_ref, reason="reconstruct")
-    try:
-        return store.submit(f"{kind}:{digest}", client_id=owner)
-    except BaseException:
-        # Only undo the reservation this request made; an already-paid batch
-        # must stay paid if queue insertion fails.
-        if charge_state == "charged":
-            billing.release(charge_ref)
-        raise
+    return store.submit(f"mvs-v1:{digest}")
 
 
 class GeneratedViewsRequest(BaseModel):
@@ -905,24 +733,10 @@ class GeneratedViewsRequest(BaseModel):
 
 
 @app.post("/api/generated-views", status_code=201)
-def generate_views(request: GeneratedViewsRequest, http_request: Request):
+def generate_views(request: GeneratedViewsRequest):
     prompt = request.prompt.strip()
     if not prompt:
         raise HTTPException(422, "请输入场景或物体的描述。")
-    client_id = billing_client(http_request)
-    batch = uuid4()
-    ref = f"views:{batch.hex}"
-    # Charge before spending an image-API call; refund below if generation
-    # fails so a broken provider never costs the customer a credit.
-    billing.reserve(client_id, ref, reason="views")
-    try:
-        return _generate_views(prompt, batch)
-    except BaseException:
-        billing.release(ref)
-        raise
-
-
-def _generate_views(prompt: str, batch: UUID):
     openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GOOGLE_API_KEY", "").strip()
     provider = os.environ.get("SF_IMAGE_PROVIDER", "auto").strip().lower()
@@ -962,8 +776,9 @@ def _generate_views(prompt: str, batch: UUID):
         if not re.fullmatch(r"[a-zA-Z0-9_.-]+", model):
             raise HTTPException(503, "SF_IMAGE_MODEL 格式无效。")
     else:
-        raise HTTPException(503, "SF_IMAGE_PROVIDER 应设为 openai、gemini、gateway、ssh 或 auto。")
+        raise HTTPException(503, "SF_IMAGE_PROVIDER 应设为 openai、gemini、gateway 或 auto。")
     if provider == "ssh":
+        batch = uuid4()
         try:
             ssh_views(prompt, ROOT / "generated-views", batch)
         except ImageGenerationError as exc:
@@ -971,37 +786,20 @@ def _generate_views(prompt: str, batch: UUID):
     else:
         try:
             batch = create_views(prompt, ROOT / "generated-views", key, model,
-                                 provider=provider, gateway=gateway, batch=batch)
+                                 provider=provider, gateway=gateway)
         except ImageGenerationError as exc:
-            if provider != "ssh" and os.environ.get("SF_REMOTE_PASSWORD"):
+            if os.environ.get("SF_REMOTE_PASSWORD"):
+                batch = uuid4()
                 try:
                     ssh_views(prompt, ROOT / "generated-views", batch)
                 except ImageGenerationError as ssh_exc:
                     raise HTTPException(502, str(ssh_exc)) from None
             else:
                 raise HTTPException(502, str(exc)) from None
-    return view_batch(batch)
-
-
-def view_batch(batch: UUID):
     return {"id": batch.hex, "views": [
         {"angle": angle, "url": f"/api/generated-views/{batch.hex}/{angle}.png"}
         for angle, _ in ANGLES
     ]}
-
-
-@app.post("/api/generated-views/import-sheet", status_code=201)
-def import_view_sheet(sheet: UploadFile = File(...)):
-    raw = sheet.file.read(25 * 1024**2 + 1)
-    if len(raw) > 25 * 1024**2:
-        raise HTTPException(413, "四视角图集上限为 25 MiB。")
-    try:
-        batch = save_views(ROOT / "generated-views", split_contact_sheet(raw))
-    except ImageGenerationError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    except (OSError, ValueError, Image.DecompressionBombError) as exc:
-        raise HTTPException(422, "无法读取四视角图集。") from exc
-    return view_batch(batch)
 
 
 def generated_view_path(batch: UUID, angle: str) -> Path:
@@ -1019,49 +817,14 @@ def get_generated_view(batch: UUID, angle: str):
 
 
 @app.post("/api/generated-views/{batch}/reconstruct", status_code=202)
-def reconstruct_generated_views(batch: UUID, http_request: Request):
+def reconstruct_generated_views(batch: UUID):
     from contextlib import ExitStack
 
     paths = [generated_view_path(batch, angle) for angle, _ in ANGLES]
-    views = [path.read_bytes() for path in paths]
-    report = parallax_report(views)
-    # Real multi-view captures measured 41-88 mean abs difference on this
-    # metric; diffusion edits of one frame measured 2-7. Reject the latter
-    # instead of queueing a job that is guaranteed to fail at camera mapping.
-    if report["maxMeanAbsDiff"] < 12.0 and report["maxChangedPercent"] < 20.0:
-        raise HTTPException(422, _no_parallax_message(report))
     with ExitStack() as stack:
         files = [UploadFile(file=stack.enter_context(path.open("rb")), filename=path.name)
                  for path in paths]
-        # A generated batch was charged when the views were created, so this
-        # ref resolves to "already" and the reconstruction is free. An
-        # imported sheet is charged here for the first time.
-        return archive_reconstruction(
-            files,
-            preserve_png=True,
-            client_id=billing_client(http_request),
-            ref=f"views:{batch.hex}",
-        )
-
-
-@app.post("/api/seva-views/{run_id}/reconstruct", status_code=202)
-def reconstruct_seva_run(run_id: str, http_request: Request):
-    """Queue reconstruction for a full multi-view run (not the 4-view sheet).
-
-    These frames come from one camera trajectory, so the parallax gate that
-    guards the 4-view path does not apply: it measures whether independently
-    edited images differ at all, which is not the failure mode here. Camera
-    recovery is still verified downstream by the pipeline's registration gate.
-    """
-    from contextlib import ExitStack
-
-    from app.seva_views import frame_paths
-
-    paths = frame_paths(run_id)
-    with ExitStack() as stack:
-        files = [UploadFile(file=stack.enter_context(path.open("rb")), filename=path.name)
-                 for path in paths]
-        return archive_reconstruction(files, client_id=billing_client(http_request))
+        return archive_reconstruction(files, preserve_png=True)
 
 
 @app.get("/api/jobs/{job_id}")
@@ -1069,75 +832,7 @@ def status(job_id: str):
     row = store.get(job_id)
     if row is None:
         raise HTTPException(404, "Job not found")
-    if row["status"] == "failed" and row.get("error", ""):
-        log_path = ROOT / "outputs" / job_id / "inference.log"
-        try:
-            log_text = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
-        except OSError:
-            log_text = ""
-        manifest_path = ROOT / "outputs" / job_id / "manifest.json"
-        stage = ""
-        try:
-            stage = json.loads(manifest_path.read_text(encoding="utf-8")).get("stage", "")
-        except (OSError, ValueError):
-            pass
-        # Only rewrite the error when the failure really happened at that
-        # stage: a strict-mapping attempt can log "No good initial image pair"
-        # and still succeed, so the log text alone is not enough.
-        if stage == "mapping" and (
-                "No good initial image pair" in log_text or "failed to create sparse model" in log_text):
-            row["error"] = (
-                "COLMAP 找不到可初始化的相机对：这四张图没有足够的真实视差/视角变化，"
-                "无法建立共同 3D 相机解。需要相机实际绕主体移动拍摄的不同视角；"
-                "同一正面图的轻微变体不能重建成 3D。"
-            )
-        elif stage == "densify" and "dense fusion produced 0 points" in log_text:
-            row["error"] = (
-                "相机校准成功了，但 OpenMVS 稠密融合出 0 个点：四张图的深度图互相矛盾，"
-                "说明它们不是同一个真实三维场景的多机位照片。提示词无法解决这个问题；"
-                "要么改用真实拍摄的照片，要么换单图/多视图生成式 3D 模型。"
-            )
-        elif stage == "reconstruct" and "Points inserted 0" in log_text:
-            row["error"] = (
-                "相机校准成功了，但稠密重建没有产生任何点，网格阶段直接崩溃。"
-                "四张生成图的深度图互相矛盾，不是同一个真实三维场景的多机位照片。"
-                "提示词无法解决这个问题；要么改用真实拍摄的照片，要么换单图/多视图生成式 3D 模型。"
-            )
     return row
-
-
-@app.get("/api/jobs/{job_id}/log")
-def job_log(job_id: str, tail: int = 400, download: bool = False):
-    """Return the mirrored remote pipeline log for debugging in the UI."""
-    row = store.get(job_id)
-    if row is None:
-        raise HTTPException(404, "Job not found")
-    path = ROOT / "outputs" / job_id / "inference.log"
-    if not path.is_file():
-        return {"job": job_id, "status": row["status"], "text": "", "bytes": 0, "updated": None}
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-        stat = path.stat()
-    except OSError as exc:
-        raise HTTPException(503, f"Log not readable: {exc}") from exc
-    lines = text.splitlines()
-    keep = max(1, min(int(tail), 20000))
-    body = "\n".join(lines[-keep:])
-    if download:
-        return Response(
-            content=text,
-            media_type="text/plain; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="{job_id}.log"'},
-        )
-    return {
-        "job": job_id,
-        "status": row["status"],
-        "text": body,
-        "lines": len(lines),
-        "bytes": len(text),
-        "truncated": len(lines) > keep,
-        "updated": stat.st_mtime,
-    }
 
 
 @app.post("/api/jobs/{job_id}/cancel")
@@ -1146,38 +841,6 @@ def cancel(job_id: str):
     if not store.cancel_queued(job_id):
         raise HTTPException(409, "Only queued jobs can currently be canceled")
     return {"status": "canceled"}
-
-
-def _no_parallax_message(report: dict) -> str:
-    return (
-        "这组图几乎没有真实视差（最大平均像素差 "
-        f"{report['maxMeanAbsDiff']:.1f}/255，差异像素 {report['maxChangedPercent']:.0f}%），"
-        "COLMAP 无法求解相机，任务会在相机校准阶段失败、永远到不了 OpenMVS。"
-        "请改用真实拍摄的照片：相机绕主体移动，相邻画面保持 60% 以上重叠。"
-    )
-
-
-def _input_parallax(input_path: Path) -> dict | None:
-    """Sample up to 8 photos from an input zip and measure inter-frame difference."""
-    if not input_path.is_file():
-        return None
-    try:
-        with zipfile.ZipFile(input_path) as archive:
-            names = [n for n in archive.namelist()
-                     if n.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))]
-            if len(names) < 4:
-                return None
-            step = max(1, len(names) // 8)
-            views = []
-            for name in names[::step][:8]:
-                if archive.getinfo(name).file_size > 12 * 1024**2:
-                    continue
-                views.append(archive.read(name))
-    except (OSError, zipfile.BadZipFile):
-        return None
-    if len(views) < 4:
-        return None
-    return parallax_report(views)
 
 
 @app.post("/api/jobs/{job_id}/rebuild", status_code=202)
@@ -1190,10 +853,8 @@ def rebuild(job_id: str):
         kind, digest = base_key.split(":", 1)
     except ValueError:
         raise HTTPException(409, "Job input cannot be rebuilt") from None
-    if kind in {"mvs-v1", local_reconstruction.LOCAL_KIND}:
+    if kind == "mvs-v1":
         input_path = ROOT / "reconstruction-inputs" / f"{digest}.zip"
-    elif kind in {"seva-mvs-v1", "seva-views-v1"}:
-        input_path = ROOT / "inputs" / f"{digest}.png"
     elif kind == "triposr-v1":
         raise HTTPException(
             409,
@@ -1203,105 +864,7 @@ def rebuild(job_id: str):
         raise HTTPException(409, "Job type cannot be rebuilt")
     if not input_path.is_file() and not source.get("remote_workspace"):
         raise HTTPException(409, "Original input is no longer available")
-    report = _input_parallax(input_path) if kind == "mvs-v1" else None
-    if report and report["maxMeanAbsDiff"] < 12.0 and report["maxChangedPercent"] < 20.0:
-        raise HTTPException(422, _no_parallax_message(report))
     try:
         return store.rebuild(job_id)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from None
-
-
-class OrderRequest(BaseModel):
-    plan: str = Field(min_length=1, max_length=40)
-
-
-@app.get("/api/billing/plans")
-def billing_plans():
-    provider = payments.provider_name()
-    return {
-        "enforce": payments.enforced(),
-        "provider": provider,
-        "mock": provider == "mock",
-        "currency": payments.currency(),
-        "trialCredits": payments.trial_credits(),
-        "plans": payments.plan_catalog(),
-        "configured": {
-            "alipay": payments.alipay_configured(),
-            "stripe": payments.stripe_configured(),
-        },
-    }
-
-
-@app.get("/api/billing/me")
-def billing_me(http_request: Request):
-    return billing.snapshot(billing_client(http_request))
-
-
-@app.post("/api/orders", status_code=201)
-def create_order(body: OrderRequest, http_request: Request):
-    order = payments.create_order(store, billing_client(http_request), body.plan)
-    return payments.public_order(order)
-
-
-def _owned_order(order_id: str, http_request: Request) -> dict:
-    order = store.get_order(order_id)
-    if order is None or order["client_id"] != billing_client(http_request):
-        raise HTTPException(404, "Order not found")
-    return order
-
-
-@app.get("/api/orders/{order_id}")
-def get_order(order_id: str, http_request: Request):
-    _owned_order(order_id, http_request)
-    billing.expire_stale()
-    return payments.public_order(store.get_order(order_id))
-
-
-@app.post("/api/orders/{order_id}/mock-pay")
-def mock_pay(order_id: str, http_request: Request):
-    """Local settlement for demos. Only exists while the mock provider is active."""
-    if payments.provider_name() != "mock" or not payments.mock_allowed():
-        raise HTTPException(404, "Mock payment is not enabled")
-    order = _owned_order(order_id, http_request)
-    billing.expire_stale()
-    order = store.get_order(order_id)
-    if order["status"] == "pending" and order["expires_at"] < time.time():
-        store.set_order_status(order_id, "expired")
-        raise HTTPException(409, "订单已过期，请重新下单。")
-    if order["status"] == "failed":
-        raise HTTPException(409, "该订单已失败，请重新下单。")
-    store.mark_order_paid(order_id, f"mock-{uuid4().hex[:12]}")
-    return {
-        "order": payments.public_order(store.get_order(order_id)),
-        "credits": store.balance(order["client_id"]),
-    }
-
-
-@app.post("/api/payments/alipay/notify")
-async def alipay_notify(http_request: Request):
-    form = await http_request.form()
-    ok, reply = payments.alipay_notify(billing, {key: str(value) for key, value in form.items()})
-    return PlainTextResponse(reply, status_code=200 if ok else 400)
-
-
-@app.post("/api/payments/stripe/webhook")
-async def stripe_checkout_webhook(http_request: Request):
-    payload = await http_request.body()
-    ok, reply = payments.stripe_webhook(
-        billing, payload, http_request.headers.get("stripe-signature", "")
-    )
-    if not ok:
-        raise HTTPException(400, reply)
-    return {"received": True}
-
-
-@app.get("/{path:path}")
-def spa_fallback(path: str):
-    """Serve the SPA for client-side routes so a page refresh does not 404."""
-    if path.startswith(("api/", "web/", "assets/", "kits/", "vendor/")):
-        raise HTTPException(404, "Not Found")
-    if "." in path.rsplit("/", 1)[-1]:
-        raise HTTPException(404, "Not Found")
-    index = DIST / "index.html" if (DIST / "index.html").is_file() else WEB / "index.html"
-    return FileResponse(index, headers={"Cache-Control": "no-store, must-revalidate"})

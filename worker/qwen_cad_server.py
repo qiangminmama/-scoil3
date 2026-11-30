@@ -66,7 +66,7 @@ async def lifespan(app):
     yield
 
 
-app = FastAPI(title="Scoil3 Qwen CAD", lifespan=lifespan)
+app = FastAPI(title="SpatialForge Qwen CAD", lifespan=lifespan)
 
 
 @app.get("/health")

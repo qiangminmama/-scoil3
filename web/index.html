@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Scoil3</title>
+  <title>SpatialForge Rebuild</title>
   <style>
     :root { color-scheme: dark; --bg:#0b1017; --panel:#121b26; --line:#263447; --text:#e8eef5; --muted:#8fa0b3; --accent:#53d3a3; }
     * { box-sizing:border-box } body { margin:0; background:var(--bg); color:var(--text); font:14px system-ui, sans-serif }
@@ -33,7 +33,7 @@
   </style>
 </head>
 <body>
-  <header><strong>Scoil3</strong><span>Remote GPU asset preview</span></header>
+  <header><strong>SpatialForge</strong><span>Remote GPU asset preview</span></header>
   <main>
     <aside>
       <h2>生成 3D 资产</h2>
@@ -160,7 +160,7 @@
         info.textContent=`任务已入队 · ${result.id}`; await refresh();
       } catch(e){info.textContent='提交失败：'+e.message} finally{upload.disabled=false}
     }; refresh(); setInterval(refresh,4000);
-    exportButton.onclick=()=>{const id=exportButton.dataset.job;if(!id)return;const link=document.createElement('a');link.href=`/api/jobs/${id}/export`;link.download=`Scoil3-${id}.glb`;document.body.append(link);link.click();link.remove()};
+    exportButton.onclick=()=>{const id=exportButton.dataset.job;if(!id)return;const link=document.createElement('a');link.href=`/api/jobs/${id}/export`;link.download=`SpatialForge-${id}.glb`;document.body.append(link);link.click();link.remove()};
     let last=performance.now();
     function animate(){requestAnimationFrame(animate);const now=performance.now();moveCamera((now-last)/1000);last=now;controls.update();renderer.render(scene,camera)} animate();
   </script>

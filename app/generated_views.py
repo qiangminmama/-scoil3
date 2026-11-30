@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import httpx
-from PIL import Image, ImageOps
+from PIL import Image
 
 SIZE = "1536x1024"
 ANGLES = (
@@ -48,8 +48,10 @@ class GatewayConfig:
                    ssl.create_default_context(cafile=str(ca_file)))
 
 
-def contact_sheet_prompt(subject: str) -> str:
-    return (
+def split_gateway_views(client: httpx.Client, subject: str) -> list[bytes]:
+    # The deployed gateway documents text-to-image. Put the related cameras
+    # in one generation so the model can see all four panes at once.
+    prompt = (
         f"Create a four-camera reference sheet for this exact static 3D scene: {subject}. "
         "Single edge-to-edge 2 by 2 grid of four equal 3:2 landscape photographs. "
         "The vertical and horizontal splits are exactly at the image midpoint. "
@@ -59,22 +61,13 @@ def contact_sheet_prompt(subject: str) -> str:
         "Use real parallax and overlap between adjacent directions. "
         "No caption, border, gap, text or montage inside a quadrant."
     )
-
-
-def split_gateway_views(client: httpx.Client, subject: str) -> list[bytes]:
-    prompt = contact_sheet_prompt(subject)
     response = client.post("images/generations", json={"prompt": prompt, "n": 1, "size": SIZE})
     response.raise_for_status()
     raw, _ = normalize_image(response.json()["data"][0]["b64_json"])
-    return split_contact_sheet(raw)
-
-
-def split_contact_sheet(raw: bytes) -> list[bytes]:
     with Image.open(io.BytesIO(raw)) as image:
-        image = ImageOps.exif_transpose(image).convert("RGB")
         width, height = image.size
-        if min(width, height) < 1024 or width % 2 or height % 2 or width * height > 24_000_000:
-            raise ImageGenerationError("图集需能裁为四张至少 512 × 512 像素的等大视图。")
+        if min(width, height) < 1024 or width % 2 or height % 2 or width <= height:
+            raise ImageGenerationError("网关图集尺寸不足，需要可裁为四张至少 512 像素高的横图。")
         half_width, half_height = width // 2, height // 2
         views = []
         for col, row in ((0, 0), (1, 0), (0, 1), (1, 1)):
@@ -134,7 +127,9 @@ def normalize_image(encoded: str) -> tuple[bytes, tuple[int, int]]:
     return output.getvalue(), size
 
 
-def create_views(prompt: str, root: Path, key: str, model: str, *, provider: str = "openai", gateway: GatewayConfig | None = None, batch: UUID | None = None) -> UUID:
+def create_views(prompt: str, root: Path, key: str, model: str, *, provider: str = "openai", gateway: GatewayConfig | None = None) -> UUID:
+    batch = uuid4()
+    root.mkdir(parents=True, exist_ok=True)
     scene = (
         f"Subject and scene: {prompt}\n"
         "One photographic camera frame of a coherent static physical scene. "
@@ -183,45 +178,9 @@ def create_views(prompt: str, root: Path, key: str, model: str, *, provider: str
     except (KeyError, IndexError, OSError, TypeError, ValueError, Image.DecompressionBombError):
         raise ImageGenerationError("图像生成失败，未获得四张完整的 PNG。") from None
 
-    return save_views(root, views, batch=batch)
-
-
-def parallax_report(views: list[bytes], size: int = 256) -> dict:
-    """Measure how much the frames actually differ.
-
-    Photogrammetry needs real camera motion. Diffusion edits often return
-    near-identical frames, which COLMAP cannot triangulate; this report lets
-    the API reject them before a doomed job enters the queue.
-    """
-    import itertools
-
-    import numpy as np
-
-    frames = []
-    for raw in views:
-        with Image.open(io.BytesIO(raw)) as image:
-            frames.append(np.asarray(image.convert("L").resize((size, size)), dtype=np.float32))
-    pairs = []
-    for a, b in itertools.combinations(range(len(frames)), 2):
-        diff = np.abs(frames[a] - frames[b])
-        pairs.append({
-            "a": a,
-            "b": b,
-            "meanAbsDiff": round(float(diff.mean()), 2),
-            "changedPercent": round(float((diff > 10).mean() * 100), 1),
-        })
-    return {
-        "pairs": pairs,
-        "maxMeanAbsDiff": max(p["meanAbsDiff"] for p in pairs),
-        "maxChangedPercent": max(p["changedPercent"] for p in pairs),
-    }
-
-
-def save_views(root: Path, views: list[bytes], batch: UUID | None = None) -> UUID:
-    if len(views) != len(ANGLES) or len({hashlib.sha256(view).digest() for view in views}) != len(ANGLES):
+    if len({hashlib.sha256(view).digest() for view in views}) != len(ANGLES):
         raise ImageGenerationError("图像服务返回了重复视图，请重新生成。")
-    batch = batch or uuid4()
-    root.mkdir(parents=True, exist_ok=True)
+
     with tempfile.TemporaryDirectory(dir=root) as staging:
         folder = Path(staging) / batch.hex
         folder.mkdir()
@@ -254,8 +213,8 @@ def ssh_views(prompt: str, root: Path, batch: UUID) -> list[tuple[str, tuple[int
 
     import paramiko
 
-    host = os.environ.get("SF_REMOTE_HOST", "ip.fz8.suanlix.cn")
-    port = int(os.environ.get("SF_REMOTE_PORT", "17348"))
+    host = os.environ.get("SF_REMOTE_HOST", "154.95.65.184")
+    port = int(os.environ.get("SF_REMOTE_PORT", "22"))
     user = os.environ.get("SF_REMOTE_USER", "root")
     password = os.environ.get("SF_REMOTE_PASSWORD", "")
     if not password:

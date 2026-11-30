@@ -22,7 +22,7 @@ MODEL_PATH = os.environ.get(
 tokenizer = None
 model = None
 
-SYSTEM = """你是 Scoil3 的 3D 场景导演,根据用户提示词输出 JSON 操作。
+SYSTEM = """你是 SpatialForge 的 3D 场景导演,根据用户提示词输出 JSON 操作。
 只输出一个 JSON 对象,禁止 Markdown 围栏和解释:{"ops":[...],"reply":"简短中文说明"}
 铁律:用户描述了任何场景或改动,你就必须输出可执行 ops;禁止用空 ops 敷衍。只有用户的话与 3D 场景完全无关时才允许空 ops。
 
@@ -76,7 +76,7 @@ async def lifespan(app):
     yield
 
 
-app = FastAPI(title="Scoil3 Scene Agent", lifespan=lifespan)
+app = FastAPI(title="SpatialForge Scene Agent", lifespan=lifespan)
 
 
 @app.get("/health")

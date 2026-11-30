@@ -9,7 +9,7 @@ Same runtime patches as tools/seva/run_local.py, with A paths and fully offline 
 
 Usage on A:
   /opt/wm/venv/bin/python /opt/wm/seva/run_a.py --image <png> [--name run1] [--num_targets 20]
-  Defaults to a 40-degree local orbit (instead of stock full 360-degree sweep); use --orbit_degrees to override.
+  Defaults to a 60-degree local orbit (instead of stock full 360-degree sweep); use --orbit_degrees to override.
 Outputs: /opt/wm/seva/runs/<name>/  (first-pass/, second-pass/, final out/..., run.json); last line SEVA_RUN_DONE
 """
 import argparse
@@ -33,22 +33,22 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 ap = argparse.ArgumentParser()
 ap.add_argument("--image", required=True)
 ap.add_argument("--name", default=time.strftime("run-%H%M%S"))
-ap.add_argument("--num_targets", type=int, default=23)
+ap.add_argument("--num_targets", type=int, default=20)
 ap.add_argument("--traj", default="orbit")
-ap.add_argument("--orbit_degrees", type=float, default=40.0,
-    help="single-reference baseline; larger arcs are experimental and may duplicate the subject",
+ap.add_argument("--orbit_degrees", type=float, default=360.0,
+    help="full orbit includes the rear; large unseen regions can still deform",
 )
 ap.add_argument("--orbit_direction", choices=("cw", "ccw"), default="cw",
     help="which way the arc leaves the reference camera; run one of each and merge "
          "for a two-sided orbit that never gets far from the reference image",
 )
-ap.add_argument("--window", type=int, default=10,
+ap.add_argument("--window", type=int, default=None,
     help="frames per forward pass for both sampling passes (model default 21). Keyframes "
          "past the 9th in one first-pass forward lose the reference face, so 10 keeps them all",
 )
 ap.add_argument("--cfg", default="4.0,2.0")
 ap.add_argument("--camera_scale", type=float, default=2.0)
-ap.add_argument("--L_short", type=int, default=576)
+ap.add_argument("--L_short", type=int, default=704)
 ap.add_argument("--chunk_strategy", choices=("interp", "interp-gt"), default="interp-gt")
 ap.add_argument("--num_steps", type=int, default=50,
     help="denoising steps per sampling pass; more steps cost time, not VRAM")

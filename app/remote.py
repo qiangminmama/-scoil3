@@ -21,58 +21,33 @@ class RemoteError(RuntimeError):
 
 class Remote:
     def __init__(self):
-        self.host = os.environ.get("SF_REMOTE_HOST", "ip.fz8.suanlix.cn")
-        self.port = int(os.environ.get("SF_REMOTE_PORT", "17348"))
+        self.host = os.environ.get("SF_REMOTE_HOST", "154.95.65.184")
+        self.port = int(os.environ.get("SF_REMOTE_PORT", "22"))
         self.user = os.environ.get("SF_REMOTE_USER", "root")
         self.password = os.environ.get("SF_REMOTE_PASSWORD", "")
         if not self.password:
             raise RemoteError("SF_REMOTE_PASSWORD is required")
         self._transport: paramiko.Transport | None = None
-        self.capabilities: dict[str, bool] = {}
 
     # ---------------- connection handling ----------------
-    def _connect(self, attempts: int = 8, connect_timeout: float = 20,
-                 banner_timeout: float = 45) -> paramiko.Transport:
+    def _connect(self, attempts: int = 8) -> paramiko.Transport:
         last = None
         for attempt in range(1, attempts + 1):
             try:
                 sock_kwargs = (self.host, self.port)
                 import socket as _socket
 
-                sock = _socket.create_connection(sock_kwargs, timeout=connect_timeout)
+                sock = _socket.create_connection(sock_kwargs, timeout=20)
                 sock.settimeout(120)
                 transport = paramiko.Transport(sock)
-                transport.banner_timeout = banner_timeout
-                transport.auth_timeout = banner_timeout
+                transport.banner_timeout = 45
+                transport.auth_timeout = 45
                 transport.connect(username=self.user, password=self.password)
                 return transport
             except Exception as exc:                     # noqa: BLE001 - transient link errors
                 last = exc
                 time.sleep(min(12, 2 * attempt))
         raise RemoteError(f"SSH connect failed after {attempts} attempts: {last}")
-
-    def check_available(self, timeout: float = 15) -> None:
-        """Authenticate to the configured host before the runner claims jobs."""
-        try:
-            if self._transport is None or not self._transport.is_active():
-                self._drop()
-                self._transport = self._connect(
-                    attempts=1, connect_timeout=timeout, banner_timeout=max(timeout, 45)
-                )
-            self.command("true", timeout=timeout, attempts=1)
-            # Advertise SEVA only when A has the actual runtime, weights and CUDA tools.
-            # The job folder gets the SEVA launcher from this checkout. Its generated
-            # run directory and model weights are provisioned separately on host A.
-            probe = """test -x /opt/wm/venv/bin/python && test -d /opt/wm/src/stable-virtual-camera && test -f /opt/wm/weights/seva/modelv1.1.safetensors && test -f /opt/wm/weights/seva/clip/open_clip_model.safetensors && test -f /opt/wm/weights/seva/sd21-vae/vae/diffusion_pytorch_model.safetensors && test -x /opt/colmap-cuda/bin/colmap && test -x /opt/mvs-cuda/build/bin/TextureMesh && echo seva-ready || echo seva-unavailable"""
-            self.capabilities["seva"] = self.command(probe, timeout=timeout, attempts=1).strip() == "seva-ready"
-            tools = """test -x /opt/colmap-cuda/bin/colmap && test -x /opt/mvs-cuda/build/bin/TextureMesh && echo mvs-ready || echo mvs-unavailable"""
-            self.capabilities["mvs"] = self.command(tools, timeout=timeout, attempts=1).strip() == "mvs-ready"
-        except Exception:
-            try:
-                self._drop()
-            except Exception:
-                pass
-            raise
 
     def _ensure(self) -> paramiko.Transport:
         if self._transport is not None and self._transport.is_active():
