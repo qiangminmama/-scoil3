@@ -1,0 +1,14 @@
+{
+  "elements": [
+    {"type": "way", "id": 1, "tags": {"highway": "primary", "lanes": "2"},
+     "geometry": [{"lat": 25.7800, "lon": -80.1400}, {"lat": 25.7825, "lon": -80.1370}, {"lat": 25.7850, "lon": -80.1340}]},
+    {"type": "way", "id": 2, "tags": {"highway": "residential"},
+     "geometry": [{"lat": 25.7812, "lon": -80.1410}, {"lat": 25.7812, "lon": -80.1350}]},
+    {"type": "way", "id": 3, "tags": {"building": "yes", "building:levels": "4"},
+     "geometry": [{"lat": 25.7815, "lon": -80.1392}, {"lat": 25.7815, "lon": -80.1386}, {"lat": 25.7819, "lon": -80.1386}, {"lat": 25.7819, "lon": -80.1392}, {"lat": 25.7815, "lon": -80.1392}]},
+    {"type": "way", "id": 4, "tags": {"building": "yes", "height": "18"},
+     "geometry": [{"lat": 25.7830, "lon": -80.1380}, {"lat": 25.7830, "lon": -80.1374}, {"lat": 25.7834, "lon": -80.1374}, {"lat": 25.7834, "lon": -80.1380}, {"lat": 25.7830, "lon": -80.1380}]},
+    {"type": "way", "id": 5, "tags": {"building": "yes"},
+     "geometry": [{"lat": 25.7805, "lon": -80.1362}, {"lat": 25.7805, "lon": -80.1357}, {"lat": 25.7809, "lon": -80.1357}, {"lat": 25.7809, "lon": -80.1362}, {"lat": 25.7805, "lon": -80.1362}]}
+  ]
+}

@@ -1,0 +1,28 @@
+.env
+deploy.env
+.venv/
+.runtime/
+data/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+
+# frontend build + deps
+frontend/node_modules/
+frontend/dist/
+
+# debug chrome profile
+.chrome-oci/
+
+# server rescue working files
+server-backup/
+
+# generated outputs and vendored third-party source (not project code)
+out/
+remote-src/
+generated-images/
+*.mp4
+*.gif
+
+# logs
+*.log

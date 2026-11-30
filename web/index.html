@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scoil3</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0b1017; --panel:#121b26; --line:#263447; --text:#e8eef5; --muted:#8fa0b3; --accent:#53d3a3; }
+    * { box-sizing:border-box } body { margin:0; background:var(--bg); color:var(--text); font:14px system-ui, sans-serif }
+    header { height:64px; display:flex; align-items:center; padding:0 28px; border-bottom:1px solid var(--line); background:#0d151f }
+    header strong { font-size:18px; letter-spacing:.02em } header span { color:var(--muted); margin-left:14px }
+    main { height:calc(100vh - 64px); display:grid; grid-template-columns:340px 1fr; min-width:850px }
+    aside { border-right:1px solid var(--line); padding:20px; overflow:auto } h2 { margin:0 0 16px; font-size:15px }
+    .drop { display:block; border:1px dashed #496078; padding:18px; border-radius:6px; color:var(--muted); cursor:pointer; text-align:center }
+    select { width:100%; padding:10px; margin-bottom:12px; background:#121b26; color:var(--text); border:1px solid var(--line) }
+    input { display:none } button { width:100%; margin-top:12px; padding:10px; border:0; border-radius:5px; background:var(--accent); color:#06120e; font-weight:700; cursor:pointer }
+    .job { padding:12px 10px; border-bottom:1px solid var(--line); cursor:pointer } .job:hover,.job.active { background:#1a2a38 }
+    .job small { display:block; color:var(--muted); margin-top:5px; font-size:11px } .status { float:right; color:var(--accent) }
+    .job-head { display:flex; align-items:center; gap:8px } .job-head .job-id { flex:1; min-width:0 }
+    .rebuild { width:auto; margin:0; padding:5px 8px; border:1px solid #3b5369; background:#172534; color:var(--text); font-size:11px; font-weight:600 }
+    .rebuild:hover { border-color:var(--accent); color:var(--accent) } .rebuild:disabled { cursor:not-allowed; opacity:.45 }
+    .progress { height:5px; margin-top:9px; background:#263447; border-radius:3px; overflow:hidden }
+    .progress i { display:block; height:100%; width:0; background:var(--accent); transition:width .35s ease }
+    .stage { color:var(--muted); margin-top:6px; font-size:11px }
+    section { display:flex; flex-direction:column; min-width:0 } #viewer { flex:1; min-height:0; position:relative } canvas { display:block }
+    .hint { position:absolute; left:24px; bottom:18px; color:var(--muted); pointer-events:none; line-height:1.6 }
+    #viewer canvas { cursor:grab } #viewer canvas:active { cursor:grabbing }
+    .bar { padding:12px 20px; border-top:1px solid var(--line); color:var(--muted); min-height:45px }
+    .bar { display:flex; align-items:center; justify-content:space-between; gap:16px }
+    .export { width:auto; margin:0; padding:8px 14px; flex:0 0 auto }
+    .export:disabled { cursor:not-allowed; opacity:.4 }
+    @media(max-width:900px){main{grid-template-columns:1fr; grid-template-rows:auto minmax(400px,1fr); min-width:0;height:auto;min-height:calc(100vh - 64px)} aside{max-height:320px} #viewer{min-height:400px}}
+  </style>
+</head>
+<body>
+  <header><strong>Scoil3</strong><span>Remote GPU asset preview</span></header>
+  <main>
+    <aside>
+      <h2>生成 3D 资产</h2>
+      <label class="drop" for="file">选择图片上传<span id="selection"></span></label>
+      <input id="file" type="file" accept="image/png,image/jpeg" multiple>
+      <button id="upload">提交远程生成</button>
+      <h2 style="margin-top:28px">任务</h2><div id="jobs"></div>
+    </aside>
+    <section><div id="viewer"><div class="hint">选择已完成任务查看 GLB 模型<br>鼠标拖动观察 · 滚轮缩放 · WASD 移动 · Q/E 升降 · Shift 加速 · R 复位</div></div><div class="bar"><span id="info">等待任务</span><button class="export" id="export" disabled>导出 GLB</button></div></section>
+  </main>
+  <script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.js","three/addons/":"/vendor/three/examples/jsm/"}}</script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    const viewer=document.querySelector('#viewer'), info=document.querySelector('#info'), jobs=document.querySelector('#jobs'), exportButton=document.querySelector('#export');
+    const scene=new THREE.Scene(); scene.background=new THREE.Color(0x0b1017);
+    const camera=new THREE.PerspectiveCamera(45,1,.01,1000); camera.position.set(2,1.5,3);
+    const renderer=new THREE.WebGLRenderer({antialias:true}); viewer.append(renderer.domElement);
+    const controls=new OrbitControls(camera,renderer.domElement); controls.enableDamping=true; controls.enablePan=true;
+    scene.add(new THREE.HemisphereLight(0xddeeff,0x334455,2)); const key=new THREE.DirectionalLight(0xffffff,3); key.position.set(4,6,4); scene.add(key);
+    const grid=new THREE.GridHelper(10,20,0x334455,0x1b2938); scene.add(grid); let current;
+    const keys=new Set(); const move=new THREE.Vector3(); const forward=new THREE.Vector3(); let viewerActive=false;
+    let moveSpeed=0.04, resetCamera={position:camera.position.clone(),target:controls.target.clone()};
+    function isTyping(){const el=document.activeElement; return el && ['INPUT','TEXTAREA','SELECT'].includes(el.tagName)}
+    addEventListener('keydown',e=>{
+      if(isTyping() || !viewerActive) return;
+      const key=e.key.toLowerCase();
+      if(['w','a','s','d','q','e','shift','r'].includes(key)) e.preventDefault();
+      if(key==='r' && !e.repeat){camera.position.copy(resetCamera.position);controls.target.copy(resetCamera.target);controls.update();return}
+      keys.add(key);
+    });
+    addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));
+    addEventListener('blur',()=>keys.clear());
+    viewer.addEventListener('pointerenter',()=>viewerActive=true);
+    viewer.addEventListener('pointerleave',()=>{viewerActive=false;keys.clear()});
+    viewer.addEventListener('pointercancel',()=>keys.clear());
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)keys.clear()});
+    function moveCamera(delta){
+      if(!current || !keys.size || document.pointerLockElement && document.pointerLockElement!==renderer.domElement) return;
+      const speed=moveSpeed*(keys.has('shift')?3:1)*delta*60;
+      camera.getWorldDirection(forward); forward.y=0;
+      if(forward.lengthSq()>0) forward.normalize();
+      const right=new THREE.Vector3().crossVectors(forward,camera.up).normalize();
+      move.set(0,0,0);
+      if(keys.has('w')) move.add(forward); if(keys.has('s')) move.sub(forward);
+      if(keys.has('d')) move.add(right); if(keys.has('a')) move.sub(right);
+      if(keys.has('e')) move.y+=1; if(keys.has('q')) move.y-=1;
+      if(move.lengthSq()>0){move.normalize().multiplyScalar(speed);camera.position.add(move);controls.target.add(move)}
+    }
+    function resize(){const r=viewer.getBoundingClientRect(); camera.aspect=r.width/r.height; camera.updateProjectionMatrix(); renderer.setSize(r.width,r.height)} addEventListener('resize',resize); resize();
+    function show(id){
+      exportButton.disabled=false;exportButton.dataset.job=id;info.textContent=`正在加载远程模型 · ${id}`;
+      new GLTFLoader().load(`/api/jobs/${id}/mesh`,g=>{
+        if(current)scene.remove(current); current=g.scene; scene.add(current);
+        const box=new THREE.Box3().setFromObject(current), c=box.getCenter(new THREE.Vector3()), s=box.getSize(new THREE.Vector3()).length();
+        current.position.sub(c); moveSpeed=Math.max(s*.012,0.01); camera.position.set(s*.8,s*.55,s*1.2);
+        controls.target.set(0,0,0); resetCamera={position:camera.position.clone(),target:controls.target.clone()}; controls.update();
+        info.textContent=`模型已加载 · ${id} · WASD 检查模式已启用`;
+      },event=>{
+        if(event.total)info.textContent=`正在加载远程模型 · ${Math.round(event.loaded/event.total*100)}% · 可直接导出`;
+      },e=>info.textContent='模型加载失败：'+e.message)
+    }
+    const stages={features:'提取特征',matching:'匹配视角',mapping:'恢复相机与稀疏结构',undistort:'图像去畸变',interface:'转换重建场景',densify:'稠密重建',reconstruct:'生成三角网格',refine:'优化网格',texture:'烘焙纹理',waiting_gpu:'等待远程 GPU',reconnecting:'连接恢复中，远程状态待确认'};
+    const stageProgress={features:10,matching:22,mapping:38,undistort:48,interface:58,densify:72,reconstruct:82,refine:90,texture:96};
+    const statuses={queued:'排队中',running:'运行中',failed:'失败',completed:'完成',canceled:'已取消'};
+    function duration(seconds){seconds=Math.max(0,Number(seconds)||0);const m=Math.floor(seconds/60),s=Math.floor(seconds%60);return m?`${m}分${s}秒`:`${s}秒`}
+    let selectedId;
+    async function refresh(){
+      try {
+        const response=await fetch('/api/jobs');
+        if(!response.ok)throw new Error(`HTTP ${response.status}`);
+        const data=await response.json(); jobs.replaceChildren();
+        for(const j of data){
+          const item=document.createElement('div');item.className='job'+(selectedId===j.id?' active':'');
+          const head=document.createElement('div');head.className='job-head';
+          const label=document.createElement('span');label.className='job-id';label.textContent=j.id.slice(0,10);head.append(label);
+          const status=document.createElement('span');status.className='status';status.textContent=statuses[j.status]||j.status;head.append(status);
+          const rebuild=document.createElement('button');rebuild.className='rebuild';rebuild.type='button';rebuild.textContent='重新构建';
+          rebuild.title='使用原始图片和当前 GPU 流程创建新任务';
+          const isMvs=j.request_key.startsWith('mvs-v1:');
+          rebuild.disabled=!isMvs||j.status==='queued'||j.status==='running';
+          if(!isMvs)rebuild.title='单图 TripoSR 链路已禁用';
+          rebuild.onclick=async event=>{
+            event.stopPropagation();rebuild.disabled=true;
+            try{
+              const response=await fetch(`/api/jobs/${j.id}/rebuild`,{method:'POST'});
+              const result=await response.json();
+              if(!response.ok)throw new Error(result.detail||`HTTP ${response.status}`);
+              selectedId=result.id;info.textContent=`重建任务已入队 · ${result.id}`;await refresh();
+            }catch(error){info.textContent='重建提交失败：'+error.message;rebuild.disabled=false}
+          };
+          head.append(rebuild);item.append(head);
+          let progress={};try{progress=JSON.parse(j.progress||'{}')}catch{}
+          const detail=document.createElement('small');
+          const stageName=stages[progress.stage]||'等待远程状态';
+          const percent=j.status==='completed'?100:j.status==='failed'?0:(stageProgress[progress.stage]||3);
+          let result={};try{result=JSON.parse(j.result||'{}')}catch{}
+          detail.textContent=j.status==='running'?`${stageName} · 已运行 ${duration(progress.elapsedSeconds)}`:new Date(j.created*1000).toLocaleString();item.append(detail);
+          if(j.status==='running'||j.status==='completed'){
+            const bar=document.createElement('div');bar.className='progress';
+            bar.setAttribute('role','progressbar');bar.setAttribute('aria-label','阶段进度估算');
+            bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax','100');bar.setAttribute('aria-valuenow',String(percent));
+            const fill=document.createElement('i');fill.style.width=`${percent}%`;bar.append(fill);item.append(bar);
+            const stage=document.createElement('div');stage.className='stage';
+            stage.textContent=j.status==='completed'?`已完成 · 总耗时 ${duration(result.elapsedSeconds)}`:`阶段进度约 ${percent}% · ${stageName}`;item.append(stage);
+          }
+          item.onclick=()=>{selectedId=j.id;jobs.querySelectorAll('.job').forEach(x=>x.classList.remove('active'));item.classList.add('active');if(j.status==='completed')show(j.id);else info.textContent=j.error||detail.textContent};
+          jobs.append(item);
+        }
+      }catch(e){info.textContent='任务状态读取失败：'+e.message}
+    }
+    const fileInput=document.querySelector('#file'), upload=document.querySelector('#upload');
+    fileInput.onchange=()=>document.querySelector('#selection').textContent=` · ${fileInput.files.length} 张`;
+    upload.onclick=async()=>{
+      const files=Array.from(fileInput.files);
+      if(files.length<3) {info.textContent='请选择至少三张不同视角的实拍图片';return}
+      upload.disabled=true;
+      try {
+        const fd=new FormData(); files.forEach(f=>fd.append('files',f));
+        const r=await fetch('/api/reconstruction-jobs',{method:'POST',body:fd});
+        const result=await r.json();
+        if(!r.ok)throw new Error(typeof result.detail==='string'?result.detail:JSON.stringify(result.detail));
+        info.textContent=`任务已入队 · ${result.id}`; await refresh();
+      } catch(e){info.textContent='提交失败：'+e.message} finally{upload.disabled=false}
+    }; refresh(); setInterval(refresh,4000);
+    exportButton.onclick=()=>{const id=exportButton.dataset.job;if(!id)return;const link=document.createElement('a');link.href=`/api/jobs/${id}/export`;link.download=`Scoil3-${id}.glb`;document.body.append(link);link.click();link.remove()};
+    let last=performance.now();
+    function animate(){requestAnimationFrame(animate);const now=performance.now();moveCamera((now-last)/1000);last=now;controls.update();renderer.render(scene,camera)} animate();
+  </script>
+</body>
+</html>

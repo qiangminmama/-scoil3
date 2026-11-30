@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Scoil3 工业CAD</title>
+  <style>
+    :root{color-scheme:dark;--bg:#0b1015;--panel:#121920;--panel2:#17212b;--line:#2b3947;--text:#edf2f6;--muted:#96a5b4;--accent:#41c78d;--danger:#ef6a63}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px system-ui,sans-serif}
+    header{height:58px;display:flex;align-items:center;gap:18px;padding:0 22px;border-bottom:1px solid var(--line);background:#0e151c}
+    header strong{font-size:17px}header span{color:var(--muted)}header a{margin-left:auto;color:var(--muted);text-decoration:none}
+    main{height:calc(100vh - 58px);display:grid;grid-template-columns:360px minmax(420px,1fr) 300px}
+    aside{padding:18px;border-right:1px solid var(--line);overflow:auto}.result{border-left:1px solid var(--line);border-right:0}
+    h2{font-size:15px;margin:0 0 16px}h3{font-size:12px;color:var(--muted);margin:22px 0 10px;text-transform:uppercase}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.field{min-width:0}.field.wide{grid-column:1/-1}
+    label{display:block;color:var(--muted);font-size:12px;margin-bottom:5px}input,select{width:100%;height:38px;border:1px solid var(--line);background:var(--panel2);color:var(--text);padding:0 9px;border-radius:4px}
+    button,.download{height:40px;border:0;border-radius:4px;background:var(--accent);color:#06130e;font-weight:700;cursor:pointer;text-decoration:none;display:flex;align-items:center;justify-content:center}
+    button{width:100%;margin-top:18px}button:disabled{opacity:.5;cursor:wait}.download{background:var(--panel2);color:var(--text);border:1px solid var(--line);margin-top:8px}
+    textarea{width:100%;min-height:76px;resize:vertical;border:1px solid var(--line);background:var(--panel2);color:var(--text);padding:9px;border-radius:4px;font:inherit}
+    .legacy{display:none}.conversation{margin-top:20px;padding-top:18px;border-top:1px solid var(--line)}.conversation button{margin-top:8px}.version{color:var(--accent);font-size:12px}.assumption{color:#f2c35b;font-size:12px}
+    #viewer{position:relative;min-width:0}.hint{position:absolute;left:18px;bottom:16px;color:var(--muted);pointer-events:none}.error{color:var(--danger);line-height:1.5}
+    dl{margin:0}dt{color:var(--muted);font-size:11px;margin-top:11px}dd{margin:3px 0 0}.check{padding:9px 0;border-bottom:1px solid var(--line);font-size:12px}.passed{color:var(--accent)}.warning{color:#f2c35b}
+    .tree{border-top:1px solid var(--line)}.feature{position:relative;padding:9px 4px 9px 25px;border-bottom:1px solid var(--line)}.feature::before{content:"";position:absolute;left:8px;top:0;bottom:0;border-left:1px solid #3d5060}.feature::after{content:"";position:absolute;left:8px;top:18px;width:9px;border-top:1px solid #3d5060}.feature strong{font-size:12px}.feature small{display:block;color:var(--muted);margin-top:3px;line-height:1.4}.feature.suppressed{opacity:.45}.operation{padding:7px 9px;margin-top:7px;background:var(--panel2);border-left:2px solid var(--accent);font-size:12px}
+    @media(max-width:1050px){main{grid-template-columns:320px 1fr}.result{display:none}}@media(max-width:720px){main{height:auto;grid-template-columns:1fr;grid-template-rows:auto 460px}aside{border-right:0;border-bottom:1px solid var(--line)}}
+  </style>
+</head>
+<body>
+  <header><strong>Scoil3 工业CAD</strong><span>草图识别 · 参数化实体</span><a href="/">返回重建工作台</a></header>
+  <main>
+    <aside>
+      <h2>从草图生成</h2>
+      <div class="grid">
+        <div class="field wide"><label for="sketchFile">单零件正投影草图</label><input id="sketchFile" type="file" accept="image/png,image/jpeg,image/webp"></div>
+        <div class="field wide"><label for="sketchOperation">建模方式</label><select id="sketchOperation"><option value="extrude">单零件轮廓拉伸</option><option value="revolve">单零件轴向剖面旋转</option><option value="envelope">L0 安装包络（非制造模型）</option></select></div>
+        <div class="field"><label id="sketchWidthLabel" for="sketchWidth">外轮廓宽度 mm</label><input id="sketchWidth" type="number" value="100" min="1"></div>
+        <div class="field" id="sketchDepthField"><label id="sketchDepthLabel" for="sketchDepth">拉伸厚度 mm</label><input id="sketchDepth" type="number" value="10" min="0.1" step="0.1"></div>
+        <div class="field wide" id="envelopeHeightField" hidden><label for="envelopeHeight">总高 mm</label><input id="envelopeHeight" type="number" min="1" step="1" placeholder="例如 349"></div>
+        <div class="field wide" id="pocketDepthField"><label for="pocketDepth">局部切除深度 mm（留空为贯穿）</label><input id="pocketDepth" type="number" min="0.1" step="0.1" placeholder="贯穿切除"></div>
+      </div>
+      <button id="generateSketch">识别草图并生成</button>
+      <p id="sketchMessage"></p>
+      <div class="legacy">
+      <h3>参数样例</h3>
+      <h2>设计参数</h2>
+      <div class="grid">
+        <div class="field wide"><label for="part_number">零件号</label><input id="part_number" value="BRK-001"></div>
+        <div class="field wide"><label for="material">材料</label><select id="material"><option>Q235B</option><option>Q355B</option><option>6061-T6</option><option>SUS304</option></select></div>
+        <div class="field"><label for="base_length">底板长度 mm</label><input id="base_length" type="number" value="120"></div>
+        <div class="field"><label for="base_width">底板宽度 mm</label><input id="base_width" type="number" value="80"></div>
+        <div class="field"><label for="base_thickness">底板厚度 mm</label><input id="base_thickness" type="number" value="8"></div>
+        <div class="field"><label for="vertical_height">立板高度 mm</label><input id="vertical_height" type="number" value="90"></div>
+        <div class="field"><label for="vertical_thickness">立板厚度 mm</label><input id="vertical_thickness" type="number" value="8"></div>
+        <div class="field"><label for="inside_radius">内圆角 mm</label><input id="inside_radius" type="number" value="10"></div>
+        <div class="field"><label for="hole_diameter">孔径 mm</label><input id="hole_diameter" type="number" value="10"></div>
+        <div class="field"><label for="hole_count">孔数量</label><select id="hole_count"><option value="4">4</option><option value="2">2</option></select></div>
+        <div class="field wide"><label for="hole_edge_distance">孔中心距边 mm</label><input id="hole_edge_distance" type="number" value="15"></div>
+      </div>
+      <button id="generate">生成CAD实体</button>
+      <p id="message"></p>
+      <div class="conversation">
+        <h2>自然语言修改</h2>
+        <textarea id="instruction" placeholder="例如：立板提高到110毫米，孔径改为12毫米，其他参数不变"></textarea>
+        <button id="revise" disabled>提交修改</button>
+        <p id="revision"></p>
+      </div>
+      </div>
+    </aside>
+    <section id="viewer"><div class="hint">生成后可拖动观察 · 滚轮缩放</div></section>
+    <aside class="result">
+      <h2>特征树</h2>
+      <div id="featureTree" class="tree"><span style="color:var(--muted)">尚未生成</span></div>
+      <h2>质量报告</h2>
+      <div id="summary"><span style="color:var(--muted)">尚未生成</span></div>
+      <div id="checks"></div>
+      <div id="downloads"></div>
+    </aside>
+  </main>
+  <script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.js","three/addons/":"/vendor/three/examples/jsm/"}}</script>
+  <script type="module">
+    import * as THREE from 'three';
+    import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+    import {STLLoader} from 'three/addons/loaders/STLLoader.js';
+    const viewer=document.querySelector('#viewer'),button=document.querySelector('#generate'),message=document.querySelector('#message'),revise=document.querySelector('#revise'),instruction=document.querySelector('#instruction'),revision=document.querySelector('#revision'),generateSketch=document.querySelector('#generateSketch'),sketchMessage=document.querySelector('#sketchMessage');
+    const scene=new THREE.Scene();scene.background=new THREE.Color(0x0b1015);
+    const camera=new THREE.PerspectiveCamera(42,1,.1,5000);camera.position.set(180,140,220);
+    const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));viewer.prepend(renderer.domElement);
+    const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;
+    scene.add(new THREE.HemisphereLight(0xe8f2ff,0x26313a,2.3));const light=new THREE.DirectionalLight(0xffffff,3);light.position.set(200,300,150);scene.add(light);
+    let model,grid;
+    function resize(){const r=viewer.getBoundingClientRect();camera.aspect=r.width/r.height;camera.updateProjectionMatrix();renderer.setSize(r.width,r.height)}addEventListener('resize',resize);resize();
+    function values(){const numeric=['base_length','base_width','base_thickness','vertical_height','vertical_thickness','hole_diameter','hole_edge_distance','inside_radius'];const data={template:'angle_bracket',units:'mm',part_number:part_number.value,material:material.value,hole_count:Number(hole_count.value)};numeric.forEach(id=>data[id]=Number(document.querySelector('#'+id).value));return data}
+    function fitModel(){const box=new THREE.Box3().setFromObject(model),center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3()),radius=Math.max(size.length(),1);controls.target.copy(center);const distance=radius*1.35;camera.position.copy(center).add(new THREE.Vector3(distance,distance*.75,distance));camera.near=Math.max(.01,radius/1000);camera.far=radius*30;camera.updateProjectionMatrix();if(grid)scene.remove(grid);grid=new THREE.GridHelper(radius*2,20,0x425363,0x25313c);grid.position.y=box.min.y;scene.add(grid);controls.update()}
+    function loadModel(url){new STLLoader().load(url,geometry=>{if(model){scene.remove(model);model.geometry.dispose()}geometry.computeVertexNormals();geometry.rotateX(-Math.PI/2);model=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color:0x91a9b5,metalness:.35,roughness:.48}));scene.add(model);fitModel()})}
+    function report(data){summary.innerHTML=`<dl><dt>零件号</dt><dd>${data.part_number}</dd><dt>材料</dt><dd>${data.material}</dd><dt>包围尺寸</dt><dd>${data.bounding_box_mm.join(' × ')} mm</dd><dt>体积</dt><dd>${data.volume_mm3.toLocaleString()} mm³</dd></dl>`;checks.replaceChildren();data.checks.forEach(c=>{const el=document.createElement('div');el.className='check';el.innerHTML=`<strong class="${c.status}">${c.status.toUpperCase()}</strong><br>${c.message}`;checks.append(el)});const base=`/api/industrial/designs/${data.id}`;downloads.innerHTML=`<h3>导出</h3><a class="download" href="${base}/model.step">STEP 实体</a><a class="download" href="${base}/drawing.dxf">DXF 顶视图</a><a class="download" href="${base}/manifest.json">质量报告 JSON</a>`;loadModel(`${base}/preview.stl`)}
+    function renderTree(nodes,operations=[]){featureTree.replaceChildren();nodes.forEach(node=>{const el=document.createElement('div');el.className=`feature ${node.status}`;const values=Object.entries(node.parameters).map(([k,v])=>`${k}: ${v}`).join(' · ');el.innerHTML=`<strong>${node.name}</strong><small>${node.type} · ${values}</small>`;operations.filter(op=>op.feature_id===node.id).forEach(op=>{const change=document.createElement('div');change.className='operation';change.textContent=`${op.parameter}: ${op.previous} → ${op.value}`;el.append(change)});featureTree.append(el)})}
+    function syncParameters(p){for(const [key,value] of Object.entries(p)){const el=document.querySelector('#'+key);if(el)el.value=value}}
+    let sessionId=null;
+    sketchOperation.onchange=()=>{const envelope=sketchOperation.value==='envelope',revolving=sketchOperation.value==='revolve';document.querySelector('#envelopeHeightField').hidden=!envelope;document.querySelector('#sketchDepthField').hidden=revolving;document.querySelector('#pocketDepthField').hidden=envelope||revolving;document.querySelector('#sketchWidthLabel').textContent=envelope?'总宽 mm':'外轮廓宽度 mm';document.querySelector('#sketchDepthLabel').textContent=envelope?'总深 mm':'拉伸厚度 mm';document.querySelector('#sketchWidth').value=envelope?'422':'100';document.querySelector('#sketchDepth').value=envelope?'300':'10'};
+    generateSketch.onclick=async()=>{const file=sketchFile.files[0];if(!file){sketchMessage.className='error';sketchMessage.textContent='请选择图纸或草图';return}if(sketchOperation.value==='envelope'&&!document.querySelector('#envelopeHeight').value){sketchMessage.className='error';sketchMessage.textContent='安装包络需要输入总高';return}const body=new FormData();body.append('sketch',file);body.append('width_mm',sketchWidth.value);body.append('depth_mm',sketchDepth.value);body.append('operation',sketchOperation.value);if(sketchOperation.value==='envelope')body.append('height_mm',document.querySelector('#envelopeHeight').value);if(pocketDepth.value)body.append('pocket_depth_mm',pocketDepth.value);generateSketch.disabled=true;sketchMessage.className='';sketchMessage.textContent=sketchOperation.value==='envelope'?'正在生成 L0 安装包络…':'正在检查输入类型并识别单零件轮廓…';try{const r=await fetch('/api/industrial/sketches',{method:'POST',body});const data=await r.json();if(!r.ok)throw new Error(typeof data.detail==='string'?data.detail:JSON.stringify(data.detail));report(data.manifest);const names={extrude:'拉伸实体',revolve:'旋转实体',pocket:'局部切除'};const assessment=data.document.assessment||{};const nodes=[{id:'sketch_1',name:assessment.generation_level==='L0'?'安装包络':'识别草图',type:'sketch',status:'active',parameters:{profiles:data.document.profiles.length,level:assessment.generation_level,confidence:data.document.confidence}},...data.document.features.map(feature=>({id:feature.id,name:names[feature.type]||feature.type,type:feature.type,status:'active',parameters:Object.fromEntries(Object.entries(feature).filter(([key])=>!['id','type','profile_ids'].includes(key)))}))];renderTree(nodes);const assessmentText=assessment.unresolved?.length?`<br><span class="assumption">${assessment.unresolved.join('；')}</span>`:'';const level=assessment.generation_level==='L0'?'L0 安装包络 · 不可用于制造':'单零件候选';sketchMessage.innerHTML=`${level} · 识别置信度 ${(data.document.confidence*100).toFixed(0)}%<br><span class="assumption">${data.document.assumptions.join('；')}</span>${assessmentText}`}catch(e){sketchMessage.className='error';sketchMessage.textContent=e.message}finally{generateSketch.disabled=false}};
+    button.onclick=async()=>{button.disabled=true;message.className='';message.textContent='远程生成与校核中…';try{const r=await fetch('/api/industrial/sessions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values())});const data=await r.json();if(!r.ok)throw new Error(typeof data.detail==='string'?data.detail:JSON.stringify(data.detail));sessionId=data.id;revise.disabled=false;message.innerHTML=`生成完成 · <span class="version">设计会话 ${data.id.slice(0,8)} · V${data.version}</span>`;report(data.manifest);renderTree(data.feature_tree,data.operations)}catch(e){message.className='error';message.textContent=e.message}finally{button.disabled=false}};
+    revise.onclick=async()=>{const text=instruction.value.trim();if(!sessionId||!text)return;revise.disabled=true;revision.className='';revision.textContent='DeepSeek正在理解指令并重建CAD…';try{const r=await fetch(`/api/industrial/sessions/${sessionId}/instructions`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({instruction:text})});const data=await r.json();if(!r.ok)throw new Error(typeof data.detail==='string'?data.detail:JSON.stringify(data.detail));syncParameters(data.parameters);report(data.manifest);renderTree(data.feature_tree,data.operations);revision.innerHTML=`<span class="version">V${data.version}</span> ${data.summary}${data.assumptions.length?`<br><span class="assumption">假设：${data.assumptions.join('；')}</span>`:''}`;instruction.value=''}catch(e){revision.className='error';revision.textContent=e.message}finally{revise.disabled=false}};
+    function animate(){requestAnimationFrame(animate);controls.update();renderer.render(scene,camera)}animate();
+  </script>
+</body>
+</html>

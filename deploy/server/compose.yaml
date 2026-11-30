@@ -1,0 +1,87 @@
+# Scoil3 on the server: React build, nginx gateway, backend API and the GPU-job runner.
+#
+#   docker compose up -d --build          deploy or update
+#   docker compose logs -f backend        API log
+#   docker compose logs -f runner         GPU-job runner log
+#   docker compose restart runner         restart the runner (picks up deploy.env changes)
+#
+# Requests:  port 80 -> nginx -> frontend container (React build)
+#                           -> backend container for /api and /kits
+# The backend and the runner share /data (jobs.sqlite, inputs, outputs, runner heartbeat).
+name: scoil3-frontend
+
+services:
+  frontend:
+    build: ./frontend
+    image: scoil3-frontend:latest
+    restart: unless-stopped
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      options: { max-size: "10m", max-file: "3" }
+
+  backend:
+    build: ./backend
+    image: scoil3-backend:latest
+    init: true
+    restart: unless-stopped
+    env_file:
+      - ./deploy.env
+    environment:
+      SF_DATA_DIR: /data
+    volumes:
+      - /opt/scoil3-data:/data
+    expose:
+      - "8016"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8016/api/health', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      options: { max-size: "10m", max-file: "3" }
+
+  # Claims queued jobs and runs them on the GPU host over SSH (app/runner.py).
+  runner:
+    image: scoil3-backend:latest
+    init: true
+    restart: unless-stopped
+    command: python -m app.runner
+    env_file:
+      - ./deploy.env
+    environment:
+      SF_DATA_DIR: /data
+    volumes:
+      - /opt/scoil3-data:/data
+    depends_on:
+      backend:
+        condition: service_started
+    logging:
+      options: { max-size: "10m", max-file: "3" }
+
+  nginx:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    depends_on:
+      - frontend
+      - backend
+    ports:
+      - "80:80"
+    environment:
+      FRONTEND_UPSTREAM: frontend:8080
+      API_UPSTREAM: backend:8016
+    volumes:
+      - ./gateway/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      options: { max-size: "10m", max-file: "3" }

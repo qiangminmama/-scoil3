@@ -1,0 +1,373 @@
+export type JobStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "canceled";
+
+export interface GeometryReport {
+  triangles?: number;
+  vertices?: number;
+  uvTriangles?: number;
+  textureCount?: number;
+  embeddedTextures?: number;
+  degenerateTriangles?: number;
+  issues?: string[];
+  fileBytes?: number;
+}
+
+export interface ComponentReport {
+  componentCountBefore?: number;
+  componentCountAfter?: number;
+  facesBefore?: number;
+  facesAfter?: number;
+  removedFaces?: number;
+  primaryFaceRatio?: number;
+  rule?: string;
+}
+
+export interface JobResult {
+  backend?: string;
+  registered_views?: number;
+  input_views?: number;
+  faces?: number;
+  schemaVersion?: number;
+  qualityTier?: string;
+  qualityStatus?: string;
+  model?: string;
+  mesh?: string;
+  inputImages?: number | null;
+  scaleCalibrated?: boolean;
+  ueValidated?: boolean;
+  status?: string;
+  elapsedSeconds?: number;
+  config?: {
+    profile?: string;
+    inputImages?: number;
+    singleCamera?: number;
+    strictSfm?: number;
+  };
+  warnings?: string[];
+  geometryReport?: GeometryReport;
+  componentReport?: ComponentReport;
+}
+
+export interface JobProgress {
+  stage?: string;
+  status?: string;
+  elapsedSeconds?: number;
+  message?: string;
+  /** tail of the remote pipeline log, refreshed by the runner each poll */
+  logTail?: string;
+}
+
+export interface Job {
+  id: string;
+  request_key: string;
+  status: JobStatus;
+  created: number;
+  updated: number;
+  error: string | null;
+  result: string | null;
+  progress: string | null;
+  remote_workspace?: string | null;
+  parent_job_id?: string | null;
+  tags?: string | null;
+  client_id?: string | null;
+}
+
+export interface BillingPlan {
+  id: string;
+  name: string;
+  credits: number;
+  amount_cents: number;
+  price: string;
+  unit: number;
+  note: string;
+  highlight: boolean;
+}
+
+export interface BillingInfo {
+  enforce: boolean;
+  provider: "mock" | "alipay" | "stripe";
+  mock: boolean;
+  currency: string;
+  trialCredits: number;
+  plans: BillingPlan[];
+  configured: { alipay: boolean; stripe: boolean };
+}
+
+export interface LedgerEntry {
+  id: string;
+  delta: number;
+  reason: string;
+  ref: string | null;
+  created: number;
+}
+
+export interface Order {
+  id: string;
+  plan: string;
+  credits: number;
+  amount_cents: number;
+  currency: string;
+  provider: string;
+  status: "pending" | "paid" | "failed" | "expired" | "canceled";
+  pay_url: string | null;
+  qr_code: string | null;
+  created: number;
+  expires_at: number;
+  paid_at: number | null;
+  test: boolean;
+}
+
+export interface BillingMe {
+  client_id: string;
+  credits: number;
+  enforce: boolean;
+  provider: string;
+  currency: string;
+  trial_credits: number;
+  plans: BillingPlan[];
+  ledger: LedgerEntry[];
+  orders: Order[];
+}
+
+export interface SceneRecord {
+  id: string;
+  name: string;
+  data: string; // JSON-encoded placements
+  created: number;
+  updated: number;
+}
+
+export function parseResult(job?: Job | null): JobResult | null {
+  if (!job || !job.result) return null;
+  try {
+    return JSON.parse(job.result) as JobResult;
+  } catch {
+    return null;
+  }
+}
+
+export function parseProgress(job?: Job | null): JobProgress | null {
+  if (!job || !job.progress) return null;
+  try {
+    return JSON.parse(job.progress) as JobProgress;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Older runner versions stored the raw remote result dict in `error`. Showing
+ * that to users is noise; point them at the log instead and keep real,
+ * localized reasons untouched.
+ */
+export function formatJobError(message?: string | null): string {
+  if (!message) return "";
+  if (message.startsWith("Remote computation failed")) {
+    return "远端管线在该阶段失败，具体原因见远程执行日志。";
+  }
+  return message;
+}
+
+async function handle<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      const body = await res.json();
+      detail =
+        typeof body.detail === "string"
+          ? body.detail
+          : JSON.stringify(body.detail ?? body);
+    } catch {
+      /* keep statusText */
+    }
+    throw new Error(`${res.status}: ${detail}`);
+  }
+  return (await res.json()) as T;
+}
+
+/**
+ * Stable per-browser identity for credits and orders. It is a bookkeeping key,
+ * not authentication; a real deployment should replace it with a login.
+ */
+export function clientId(): string {
+  const key = "sf.client";
+  try {
+    const existing = localStorage.getItem(key);
+    if (existing && /^[A-Za-z0-9._-]{6,64}$/.test(existing)) return existing;
+    const next =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+    localStorage.setItem(key, next);
+    return next;
+  } catch {
+    return "anonymous";
+  }
+}
+
+function withClient(init: RequestInit = {}): RequestInit {
+  const headers = new Headers(init.headers);
+  if (!headers.has("X-SF-Client")) headers.set("X-SF-Client", clientId());
+  return { ...init, headers };
+}
+
+function jfetch<T>(path: string, init?: RequestInit): Promise<T> {
+  return fetch(path, withClient(init)).then(handle<T>);
+}
+
+export interface JobLog {
+  job: string;
+  status?: string;
+  text: string;
+  lines?: number;
+  bytes?: number;
+  truncated?: boolean;
+  updated?: number | null;
+}
+
+export interface GeneratedViews {
+  id: string;
+  views: { angle: string; url: string }[];
+}
+
+export interface SevaRun {
+  id: string;
+  anchorUrl: string | null;
+  frameCount: number;
+  frames: { index: number; url: string }[];
+  run?: {
+    profile?: string;
+    orbit_degrees?: number;
+    L_short?: number;
+    seconds?: number;
+    vram_peak_gb?: number;
+    gpu?: string;
+    num_targets?: number;
+    frame_width?: number;
+    frame_height?: number;
+    traj?: string;
+  };
+  meshUrl?: string | null;
+  meshBytes?: number | null;
+  videoUrl?: string | null;
+  inputVideoUrl?: string | null;
+  geometry?: GeometryReport;
+  sfm?: {
+    mode?: string;
+    inputImages?: number;
+    registeredImages?: number;
+    registeredRatio?: number;
+    points3D?: number;
+    meanReprojectionErrorPx?: number;
+  };
+}
+
+export interface Health {
+  status: string;
+  inference?: string;
+  queue_worker?: {
+    online: boolean;
+    mode?: string;
+    seva?: boolean;
+    target?: string;
+    status?: string;
+    active_job_id?: string | null;
+    age_seconds?: number;
+    last_error?: string | null;
+    reason?: string;
+  };
+}
+
+export const api = {
+  generateReferenceViews: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return jfetch<Job>("/api/seva-view-jobs", { method: "POST", body: form });
+  },
+  reconstructSevaViews: (id: string) =>
+    jfetch<Job>(`/api/seva-views/${encodeURIComponent(id)}/reconstruct`, { method: "POST" }),
+  generateViews: (prompt: string) =>
+    jfetch<GeneratedViews>("/api/generated-views", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt }),
+    }),
+  importViewSheet: (sheet: File) => {
+    const form = new FormData();
+    form.append("sheet", sheet);
+    return jfetch<GeneratedViews>("/api/generated-views/import-sheet", {
+      method: "POST",
+      body: form,
+    });
+  },
+  reconstructGeneratedViews: (id: string) =>
+    jfetch<Job>(`/api/generated-views/${encodeURIComponent(id)}/reconstruct`, {
+      method: "POST",
+    }),
+  rebuildJob: (id: string) =>
+    jfetch<Job>(`/api/jobs/${encodeURIComponent(id)}/rebuild`, { method: "POST" }),
+  health: () => jfetch<Health>("/api/health"),
+  sevaRuns: () => jfetch<SevaRun[]>("/api/seva-views"),
+  sevaRun: (id: string) =>
+    jfetch<SevaRun>(`/api/seva-views/${encodeURIComponent(id)}`),
+  jobs: () => jfetch<Job[]>("/api/jobs"),
+  job: (id: string) => jfetch<Job>(`/api/jobs/${id}`),
+  submitSevaJob: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return jfetch<Job>("/api/seva-jobs", { method: "POST", body: form });
+  },
+  jobLog: (id: string, tail = 400) =>
+    jfetch<JobLog>(`/api/jobs/${encodeURIComponent(id)}/log?tail=${tail}`),
+  jobLogUrl: (id: string) => `/api/jobs/${encodeURIComponent(id)}/log?download=true`,
+  meshUrl: (id: string, lod = false) => `/api/jobs/${id}/mesh${lod ? "?lod=1" : ""}`,
+  /** Same mesh URL, but asking for the decimated preview used by viewers. */
+  previewMeshUrl: (url: string) => `${url}${url.includes("?") ? "&" : "?"}lod=1`,
+  setJobTags: (id: string, tags: string) =>
+    jfetch<Job>(`/api/jobs/${id}/tags`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tags }),
+    }),
+  scenes: () => jfetch<SceneRecord[]>("/api/scenes"),
+  saveScene: (name: string, data: unknown) =>
+    jfetch<SceneRecord>("/api/scenes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, data }),
+    }),
+  updateScene: (id: string, name: string, data: unknown) =>
+    jfetch<SceneRecord>(`/api/scenes/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, data }),
+    }),
+  deleteScene: (id: string) =>
+    jfetch<{ ok: boolean }>(`/api/scenes/${id}`, { method: "DELETE" }),
+  submitReconstruction: (files: File[]): Promise<{ id: string }> => {
+    const fd = new FormData();
+    files.forEach((f) => fd.append("files", f));
+    return jfetch<{ id: string }>("/api/reconstruction-jobs", {
+      method: "POST",
+      body: fd,
+    });
+  },
+  billingPlans: () => jfetch<BillingInfo>("/api/billing/plans"),
+  billingMe: () => jfetch<BillingMe>("/api/billing/me"),
+  createOrder: (plan: string) =>
+    jfetch<Order>("/api/orders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ plan }),
+    }),
+  order: (id: string) => jfetch<Order>(`/api/orders/${encodeURIComponent(id)}`),
+  mockPay: (id: string) =>
+    jfetch<{ order: Order; credits: number }>(
+      `/api/orders/${encodeURIComponent(id)}/mock-pay`,
+      { method: "POST" },
+    ),
+};

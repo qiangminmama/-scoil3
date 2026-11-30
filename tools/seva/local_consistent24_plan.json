@@ -1,0 +1,100 @@
+{
+  "name": "local-reference-to-24-images",
+  "revision": 2,
+  "status": "planned-not-validated",
+  "execution": "local-only",
+  "cloud_fallback": false,
+  "server_a_fallback": false,
+  "pipeline": [
+    "reference_preprocess",
+    "reference_conditioned_multiview_diffusion",
+    "sequence_consistency_review",
+    "resolution_comparison",
+    "export_images"
+  ],
+  "model_candidate": "existing SEVA v1.1",
+  "generate_mesh": false,
+  "output": {
+    "generated_target_views": 24,
+    "reference_saved_separately": true,
+    "azimuth_degrees": [
+      0,
+      15,
+      30,
+      45,
+      60,
+      75,
+      90,
+      105,
+      120,
+      135,
+      150,
+      165,
+      180,
+      195,
+      210,
+      225,
+      240,
+      255,
+      270,
+      285,
+      300,
+      315,
+      330,
+      345
+    ],
+    "elevation": "fixed; validate trajectory implementation",
+    "artifacts": [
+      "png",
+      "contact_sheet",
+      "sequence_preview",
+      "camera_conditions",
+      "run_report"
+    ]
+  },
+  "baseline": {
+    "short_side": 576,
+    "num_steps": 50,
+    "cfg": [
+      4.0,
+      2.0
+    ],
+    "camera_scale": 2.0,
+    "seed": 23,
+    "strategies_to_compare": [
+      "nearest-gt",
+      "interp-gt"
+    ],
+    "additional_seeds": [
+      42,
+      123
+    ],
+    "diagnostic_arcs_degrees": [
+      60,
+      120
+    ],
+    "final_arc_degrees": 360
+  },
+  "resource_policy": {
+    "concurrent_jobs": 1,
+    "precision": "fp16",
+    "cpu_offload": true,
+    "encoding_t": 1,
+    "decoding_t": 1,
+    "preflight_ram_vram": true,
+    "silent_quality_downgrade": false
+  },
+  "quality_gates": [
+    "24 unique target poses and valid images",
+    "no duplicate filler frames",
+    "no obvious anatomy or component changes",
+    "consistent identity and surface markings",
+    "back-view and loop-transition review"
+  ],
+  "limits": [
+    "unseen back surfaces are inferred, not verified",
+    "direct image synthesis does not guarantee zero deformation",
+    "automatic scores are diagnostic, not proof of geometric consistency"
+  ],
+  "next_step": "obtain original reference and run local preflight before first baseline"
+}

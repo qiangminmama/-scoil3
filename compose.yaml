@@ -1,0 +1,24 @@
+services:
+  app:
+    image: ${SF_IMAGE:-scoil3:local}
+    build: .
+    init: true
+    restart: unless-stopped
+    env_file:
+      - path: ./deploy.env
+        required: false
+    environment:
+      SF_DATA_DIR: /data
+    ports:
+      - "${SF_BIND:-127.0.0.1}:${SF_PORT:-8016}:8016"
+    volumes:
+      - scoil3-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8016/api/health', timeout=3).close()"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  scoil3-data:

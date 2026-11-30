@@ -1,0 +1,179 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  @apply bg-charcoal text-slate-200 font-sans antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  @apply bg-white/10 rounded-full;
+}
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-white/20;
+}
+
+/* ---- shared surfaces ---- */
+
+.glass {
+  @apply bg-charcoal-surface/80 border border-white/[.07] rounded-2xl backdrop-blur-md;
+}
+
+.card-lift {
+  @apply transition-all duration-300 ease-out;
+}
+.card-lift:hover {
+  @apply border-accent/40 -translate-y-1;
+  box-shadow:
+    0 0 0 1px rgba(108, 140, 255, 0.18),
+    0 20px 50px -20px rgba(108, 140, 255, 0.25);
+}
+
+.accent-gradient {
+  background: linear-gradient(135deg, #6c8cff, #b06cff);
+}
+
+.hero-gradient-text {
+  background: linear-gradient(115deg, #f1f5fd 15%, #a5b4fc 45%, #6c8cff 65%, #b06cff 90%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* subtle blueprint grid used behind hero */
+.grid-bg {
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(75% 60% at 50% 30%, black 30%, transparent 100%);
+}
+
+/* ---- product surfaces (app pages) ---- */
+
+.panel {
+  @apply rounded-2xl border border-white/[.07] bg-white/[.02];
+}
+.panel-strong {
+  @apply rounded-2xl border border-white/10 bg-charcoal-surface/70 backdrop-blur-xl;
+}
+.panel-head {
+  @apply flex flex-wrap items-center gap-3 border-b border-white/[.06] px-5 py-3.5;
+}
+.chip {
+  @apply inline-flex items-center gap-1.5 rounded-full border border-white/10 px-3 py-1
+    text-[11px] font-medium text-slate-400 transition-colors;
+}
+.chip:hover {
+  @apply border-accent/40 text-slate-200;
+}
+.chip-on {
+  @apply border-accent/50 bg-accent/15 text-white;
+}
+.chip-on:hover {
+  @apply text-white;
+}
+.field {
+  @apply w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-sm leading-relaxed
+    text-slate-100 placeholder:text-slate-600 outline-none transition
+    focus:border-accent/60 focus:ring-2 focus:ring-accent/15;
+}
+.btn-primary {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl accent-gradient px-5 py-2.5
+    text-sm font-semibold text-white transition hover:brightness-110
+    disabled:cursor-not-allowed disabled:opacity-40;
+}
+.btn-ghost {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[.03]
+    px-5 py-2.5 text-sm font-medium text-slate-200 transition
+    hover:border-white/25 hover:bg-white/[.06] disabled:cursor-not-allowed disabled:opacity-40;
+}
+.btn-quiet {
+  @apply inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-slate-400
+    transition hover:bg-white/5 hover:text-slate-100;
+}
+.num {
+  @apply font-mono tabular-nums;
+}
+.hairline {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.14), transparent);
+}
+.dot-live {
+  @apply relative inline-flex h-2 w-2 rounded-full bg-emerald-400;
+}
+.dot-live::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 9999px;
+  border: 1px solid rgba(52, 211, 153, 0.5);
+  animation: ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+@keyframes ping {
+  75%,
+  100% {
+    transform: scale(1.8);
+    opacity: 0;
+  }
+}
+.stage-bar {
+  background: linear-gradient(90deg, rgba(108, 140, 255, 0.1), rgba(176, 108, 255, 0.35), rgba(108, 140, 255, 0.1));
+  background-size: 200% 100%;
+  animation: drift 1.8s linear infinite;
+}
+@keyframes drift {
+  to {
+    background-position: -200% 0;
+  }
+}
+.tile-img {
+  @apply h-full w-full object-cover transition duration-500;
+}
+.tile:hover .tile-img {
+  @apply scale-[1.04];
+}
+:focus-visible {
+  outline: 2px solid rgba(108, 140, 255, 0.65);
+  outline-offset: 2px;
+}
+
+@layer components {
+  .btn-r {
+    @apply border border-white/15 bg-white/5 text-slate-200 px-3 py-1.5 rounded-lg cursor-pointer
+      text-[12px] inline-flex items-center gap-1.5 transition-colors hover:bg-accent/15
+      hover:border-accent/50;
+  }
+  .btn-primary-r {
+    @apply accent-gradient text-white px-3.5 py-1.5 rounded-lg cursor-pointer text-[12px]
+      font-semibold inline-flex items-center gap-1.5 border-none hover:brightness-110 transition;
+  }
+  /* section eyebrow + heading rhythm */
+  .eyebrow {
+    @apply text-accent font-mono text-[13px] mb-4 tracking-wide;
+  }
+  .h-display {
+    @apply text-4xl md:text-5xl font-black tracking-tight leading-[1.1];
+  }
+  .h-sub {
+    @apply text-slate-400 mt-4 mb-2 max-w-2xl leading-relaxed;
+  }
+}

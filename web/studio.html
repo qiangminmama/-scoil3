@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Scoil3 Studio — 3D 工作台</title>
+<style>
+  :root{
+    --bg:#0b0e14; --panel:rgba(18,22,32,.78); --panel2:rgba(24,29,42,.92);
+    --line:rgba(255,255,255,.08); --line2:rgba(255,255,255,.14);
+    --txt:#e8ecf4; --dim:#8b94a7; --accent:#6c8cff; --accent2:#b06cff;
+    --ok:#3ddc97; --warn:#ffb454; --bad:#ff5f7e;
+  }
+  *{box-sizing:border-box; margin:0; padding:0; user-select:none}
+  html,body{height:100%; overflow:hidden; background:var(--bg); color:var(--txt);
+    font-family:"Inter","PingFang SC","Microsoft YaHei",system-ui,sans-serif; font-size:13px}
+  #viewport{position:fixed; inset:0}
+  canvas{display:block}
+  .glass{background:var(--panel); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+    border:1px solid var(--line); border-radius:12px}
+  /* top bar */
+  #topbar{position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:20;
+    display:flex; align-items:center; gap:8px; padding:8px 10px}
+  .brand{display:flex; align-items:center; gap:8px; font-weight:700; letter-spacing:.5px;
+    padding:0 10px; font-size:13px}
+  .brand .dot{width:18px; height:18px; border-radius:6px;
+    background:linear-gradient(135deg,var(--accent),var(--accent2))}
+  .btn{border:1px solid var(--line2); background:rgba(255,255,255,.04); color:var(--txt);
+    padding:6px 12px; border-radius:8px; cursor:pointer; font-size:12.5px; transition:.15s;
+    display:inline-flex; align-items:center; gap:6px}
+  .btn:hover{background:rgba(108,140,255,.16); border-color:var(--accent)}
+  .btn.primary{background:linear-gradient(135deg,var(--accent),var(--accent2)); border:none; font-weight:600}
+  .btn.primary:hover{filter:brightness(1.15)}
+  .btn.warn:hover{border-color:var(--bad); color:var(--bad); background:rgba(255,95,126,.1)}
+  .btn:disabled{opacity:.4; cursor:not-allowed}
+  .sep{width:1px; height:22px; background:var(--line2)}
+  /* left dock */
+  #dock{position:fixed; left:12px; top:64px; bottom:46px; width:262px; z-index:15;
+    display:flex; flex-direction:column; overflow:hidden}
+  .dockhead{padding:12px 14px 8px; font-weight:700; font-size:13px; display:flex; justify-content:space-between; align-items:center}
+  .dockhead small{color:var(--dim); font-weight:400}
+  #joblist{flex:1; overflow-y:auto; padding:4px 8px 10px}
+  .job{border:1px solid var(--line); border-radius:10px; padding:9px 10px; margin-bottom:8px;
+    cursor:pointer; transition:.15s; background:rgba(255,255,255,.02)}
+  .job:hover{border-color:var(--accent); background:rgba(108,140,255,.08)}
+  .job.active{border-color:var(--accent); background:rgba(108,140,255,.14)}
+  .job .id{font-family:ui-monospace,monospace; font-size:12px; color:var(--txt)}
+  .job .meta{display:flex; gap:6px; margin-top:5px; flex-wrap:wrap}
+  .tag{font-size:10.5px; padding:2px 7px; border-radius:20px; background:rgba(255,255,255,.06); color:var(--dim)}
+  .tag.ok{background:rgba(61,220,151,.12); color:var(--ok)}
+  .tag.warn{background:rgba(255,180,84,.12); color:var(--warn)}
+  .tag.bad{background:rgba(255,95,126,.12); color:var(--bad)}
+  .job .add{margin-top:7px; width:100%; justify-content:center}
+  /* right dock */
+  #props{position:fixed; right:12px; top:64px; bottom:46px; width:252px; z-index:15;
+    display:flex; flex-direction:column; overflow-y:auto; padding:12px}
+  .sect{margin-bottom:14px}
+  .sect h4{font-size:11px; text-transform:uppercase; letter-spacing:1px; color:var(--dim); margin-bottom:8px}
+  .row{display:flex; gap:6px; margin-bottom:6px; align-items:center}
+  .row label{width:18px; color:var(--dim); font-size:11px; text-align:center; flex-shrink:0}
+  .row input{flex:1; min-width:0; background:rgba(255,255,255,.05); border:1px solid var(--line);
+    color:var(--txt); border-radius:6px; padding:5px 7px; font-size:12px; font-family:ui-monospace,monospace}
+  .row input:focus{outline:none; border-color:var(--accent)}
+  .seg{display:flex; gap:4px; flex-wrap:wrap}
+  .seg .btn{flex:1; justify-content:center; padding:5px 8px; font-size:11.5px}
+  .seg .btn.on{background:rgba(108,140,255,.2); border-color:var(--accent); color:var(--accent)}
+  .empty-note{color:var(--dim); font-size:12px; line-height:1.6; padding:4px 2px}
+  /* bottom bar */
+  #bottom{position:fixed; bottom:12px; left:50%; transform:translateX(-50%); z-index:20;
+    display:flex; align-items:center; gap:14px; padding:7px 16px; font-size:12px; color:var(--dim)}
+  #bottom b{color:var(--txt); font-weight:600}
+  /* gizmo mode pills */
+  #modes{position:fixed; left:12px; bottom:46px; z-index:16; display:flex; gap:5px; padding:5px}
+  #modes .btn{padding:5px 12px}
+  /* loading overlay */
+  #loadoverlay{position:fixed; inset:0; z-index:40; display:none; align-items:center; justify-content:center;
+    background:rgba(8,10,16,.66); backdrop-filter:blur(4px)}
+  #loadoverlay .card{padding:22px 30px; text-align:center; min-width:300px}
+  #loadoverlay .bar{height:5px; background:rgba(255,255,255,.08); border-radius:4px; margin-top:14px; overflow:hidden}
+  #loadoverlay .bar i{display:block; height:100%; width:0%;
+    background:linear-gradient(90deg,var(--accent),var(--accent2)); transition:width .2s}
+  #loadmsg{color:var(--dim); font-size:12px; margin-top:8px; min-height:16px}
+  /* upload modal */
+  #upmodal{position:fixed; inset:0; z-index:50; display:none; align-items:center; justify-content:center;
+    background:rgba(8,10,16,.7); backdrop-filter:blur(6px)}
+  #upmodal .card{width:460px; padding:22px}
+  #drop{border:2px dashed var(--line2); border-radius:12px; padding:34px 18px; text-align:center;
+    color:var(--dim); cursor:pointer; transition:.15s; line-height:1.7}
+  #drop.hover{border-color:var(--accent); color:var(--accent); background:rgba(108,140,255,.06)}
+  #upstat{margin-top:12px; font-size:12px; color:var(--dim); min-height:40px; line-height:1.6; white-space:pre-wrap}
+  .close{float:right; cursor:pointer; color:var(--dim); font-size:16px; padding:0 4px}
+  .close:hover{color:var(--txt)}
+  ::-webkit-scrollbar{width:8px}
+  ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.1); border-radius:4px}
+  #toast{position:fixed; top:70px; left:50%; transform:translateX(-50%); z-index:60;
+    padding:8px 18px; border-radius:10px; font-size:12.5px; display:none;
+    background:var(--panel2); border:1px solid var(--line2)}
+</style>
+</head>
+<body>
+<div id="viewport"></div>
+
+<div id="topbar" class="glass">
+  <div class="brand"><span class="dot"></span>Scoil3 <span style="color:var(--dim);font-weight:400">Studio</span></div>
+  <div class="sep"></div>
+  <button class="btn primary" id="btn-upload">⬆ 上传图片重建</button>
+  <button class="btn" id="btn-shot" title="截取当前视图为 PNG">📷 视图截图</button>
+  <button class="btn" id="btn-export" title="导出场景为 GLB">⬇ 导出场景 GLB</button>
+  <div class="sep"></div>
+  <button class="btn warn" id="btn-clear">清空场景</button>
+</div>
+
+<div id="dock" class="glass">
+  <div class="dockhead">资产库 <small id="jobcount">0</small></div>
+  <div id="joblist"><div class="empty-note" style="padding:6px 8px">加载中…</div></div>
+</div>
+
+<div id="modes" class="glass">
+  <button class="btn on" data-mode="select">选择 Q</button>
+  <button class="btn" data-mode="translate">移动 W</button>
+  <button class="btn" data-mode="rotate">旋转 E</button>
+  <button class="btn" data-mode="scale">缩放 R</button>
+</div>
+
+<div id="props" class="glass">
+  <div class="sect">
+    <h4>选中对象</h4>
+    <div id="sel-info" class="empty-note">点击视口中的模型进行选择<br>或从左侧资产库添加</div>
+  </div>
+  <div class="sect" id="sect-tf" style="display:none">
+    <h4>变换</h4>
+    <div class="row"><label>X</label><input id="px" type="number" step="0.1"></div>
+    <div class="row"><label>Y</label><input id="py" type="number" step="0.1"></div>
+    <div class="row"><label>Z</label><input id="pz" type="number" step="0.1"></div>
+    <div class="row"><label>_rx</label><input id="rx" type="number" step="1"></div>
+    <div class="row"><label>_ry</label><input id="ry" type="number" step="1"></div>
+    <div class="row"><label>_rz</label><input id="rz" type="number" step="1"></div>
+    <div class="row"><label>s</label><input id="s" type="number" step="0.05" value="1"></div>
+  </div>
+  <div class="sect" id="sect-mat" style="display:none">
+    <h4>显示</h4>
+    <div class="seg">
+      <button class="btn on" data-mat="original">原材质</button>
+      <button class="btn" data-mat="clay">素模</button>
+      <button class="btn" data-mat="wire">线框</button>
+    </div>
+    <div class="seg" style="margin-top:6px">
+      <button class="btn" id="btn-frame">聚焦 F</button>
+      <button class="btn warn" id="btn-delete">移除</button>
+    </div>
+  </div>
+  <div class="sect">
+    <h4>场景</h4>
+    <div class="seg">
+      <button class="btn on" id="btn-grid">网格</button>
+      <button class="btn on" id="btn-shadow">阴影</button>
+    </div>
+    <div class="row" style="margin-top:8px"><label>亮度</label>
+      <input id="env-int" type="range" min="0.2" max="2.5" step="0.05" value="1" style="flex:1"></div>
+  </div>
+</div>
+
+<div id="bottom" class="glass">
+  <span>对象 <b id="st-obj">0</b></span><span>三角面 <b id="st-tri">0</b></span>
+  <span>·</span><span>左键旋转 / 右键平移 / 滚轮缩放</span>
+  <span>·</span><span>W移动 E旋转 R缩放 Q选择 F聚焦 Del移除</span>
+</div>
+
+<div id="loadoverlay"><div class="card glass">
+  <div style="font-weight:700" id="loadtitle">加载模型</div>
+  <div class="bar"><i id="loadbar"></i></div>
+  <div id="loadmsg"></div>
+</div></div>
+
+<div id="upmodal"><div class="card glass">
+  <span class="close" id="upclose">✕</span>
+  <div style="font-weight:700; margin-bottom:10px">上传多视角图片 → 云端重建</div>
+  <div id="drop">点击选择或将 3~150 张不同视角的实拍照片<br>拖拽到此处<br><small style="color:var(--accent)">jpg / png · 每张 ≤25MB · 总量 ≤512MB</small></div>
+  <input id="upfile" type="file" accept="image/jpeg,image/png" multiple style="display:none">
+  <div id="upstat"></div>
+</div></div>
+
+<div id="toast"></div>
+
+<script type="importmap">
+{"imports":{"three":"/vendor/three/build/three.module.js","three/addons/":"/vendor/three/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+/* ---------- toast ---------- */
+const toastEl = document.getElementById('toast');
+let toastTimer;
+function toast(msg, ms = 2600) {
+  toastEl.textContent = msg; toastEl.style.display = 'block';
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.style.display = 'none', ms);
+}
+
+/* ---------- renderer / scene ---------- */
+const vp = document.getElementById('viewport');
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+vp.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0e14);
+scene.fog = new THREE.Fog(0x0b0e14, 60, 220);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), .04).texture;
+
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.05, 900);
+camera.position.set(9, 6, 11);
+
+const orbit = new OrbitControls(camera, renderer.domElement);
+orbit.enableDamping = true; orbit.dampingFactor = .08;
+orbit.target.set(0, 1.2, 0);
+
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+sun.position.set(8, 14, 6);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = sun.shadow.camera.bottom = -20;
+sun.shadow.camera.right = sun.shadow.camera.top = 20;
+sun.shadow.bias = -0.0004;
+scene.add(sun, new THREE.AmbientLight(0x8fa3c8, .35));
+
+const grid = new THREE.GridHelper(40, 40, 0x2a3350, 0x141a28);
+grid.position.y = 0.001; scene.add(grid);
+const ground = new THREE.Mesh(
+  new THREE.CircleGeometry(60, 48).rotateX(-Math.PI / 2),
+  new THREE.ShadowMaterial({ opacity: .32 }));
+ground.receiveShadow = true; scene.add(ground);
+
+const sceneRoot = new THREE.Group(); scene.add(sceneRoot);
+
+/* ---------- selection / gizmo ---------- */
+let selected = null;
+const tctl = new TransformControls(camera, renderer.domElement);
+tctl.setSize(.85);
+scene.add(tctl);
+tctl.addEventListener('dragging-changed', e => orbit.enabled = !e.value);
+tctl.addEventListener('objectChange', () => { syncPropsFromObj(); saveLocal(); });
+
+const ray = new THREE.Raycaster();
+const clickPt = new THREE.Vector2();
+renderer.domElement.addEventListener('pointerdown', e => {
+  if (e.button !== 0 || tctl.dragging) return;
+  clickPt.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(clickPt, camera);
+  const hits = ray.intersectObjects(sceneRoot.children, true)
+    .filter(h => h.object.visible && h.object.type === 'Mesh');
+  select(hits.length ? hits[0].object.userData.root : null);
+});
+
+const selBox = new THREE.BoxHelper(undefined, 0x6c8cff);
+selBox.visible = false; scene.add(selBox);
+
+function select(obj) {
+  selected = obj;
+  document.querySelectorAll('#modes .btn').forEach(b => b.classList.remove('on'));
+  if (!obj) {
+    tctl.detach(); selBox.visible = false;
+    document.getElementById('sel-info').style.display = 'block';
+    document.getElementById('sect-tf').style.display = 'none';
+    document.getElementById('sect-mat').style.display = 'none';
+    setMode('select');
+    return;
+  }
+  tctl.attach(obj);
+  selBox.setFromObject(obj); selBox.visible = true;
+  document.getElementById('sel-info').style.display = 'none';
+  document.getElementById('sect-tf').style.display = 'block';
+  document.getElementById('sect-mat').style.display = 'block';
+  syncPropsFromObj();
+}
+
+function setMode(m) {
+  tctl.setMode(m === 'select' ? 'translate' : m);
+  tctl.enabled = m !== 'select';
+  if (m === 'select') tctl.detach(), selected && tctl.attach(selected);
+  document.querySelectorAll('#modes .btn').forEach(b =>
+    b.classList.toggle('on', b.dataset.mode === m));
+}
+document.querySelectorAll('#modes .btn').forEach(b =>
+  b.onclick = () => setMode(b.dataset.mode));
+
+/* ---------- properties panel ---------- */
+const $ = id => document.getElementById(id);
+const tfIds = ['px','py','pz','rx','ry','rz','s'];
+tfIds.forEach(id => $(id).addEventListener('input', () => {
+  if (!selected) return;
+  selected.position.set(+$('#px').value || 0, +$('#py').value || 0, +$('#pz').value || 0);
+  selected.rotation.set(
+    THREE.MathUtils.degToRad(+$('#rx').value || 0),
+    THREE.MathUtils.degToRad(+$('#ry').value || 0),
+    THREE.MathUtils.degToRad(+$('#rz').value || 0));
+  const s = +$('#s').value || 1;
+  selected.scale.setScalar(s);
+  selBox.setFromObject(selected); saveLocal();
+}));
+function syncPropsFromObj() {
+  if (!selected) return;
+  $('px').value = selected.position.x.toFixed(2);
+  $('py').value = selected.position.y.toFixed(2);
+  $('pz').value = selected.position.z.toFixed(2);
+  $('rx').value = THREE.MathUtils.radToDeg(selected.rotation.x).toFixed(1);
+  $('ry').value = THREE.MathUtils.radToDeg(selected.rotation.y).toFixed(1);
+  $('rz').value = THREE.MathUtils.radToDeg(selected.rotation.z).toFixed(1);
+  $('s').value = selected.scale.x.toFixed(2);
+  selBox.setFromObject(selected);
+}
+
+/* ---------- material modes ---------- */
+const clayMat = new THREE.MeshStandardMaterial({ color: 0x9aa3b5, roughness: .62, metalness: .05 });
+let matMode = 'original';
+document.querySelectorAll('[data-mat]').forEach(b => b.onclick = () => {
+  matMode = b.dataset.mat;
+  document.querySelectorAll('[data-mat]').forEach(x => x.classList.toggle('on', x === b));
+  sceneRoot.traverse(o => { if (o.isMesh && o.userData.origMat) applyMat(o); });
+});
+function applyMat(mesh) {
+  if (matMode === 'original') mesh.material = mesh.userData.origMat;
+  else if (matMode === 'clay') mesh.material = clayMat;
+  else if (matMode === 'wire') { if (!mesh.userData.wire) {
+      mesh.userData.wire = mesh.material.clone(); mesh.userData.wire.wireframe = true; }
+    mesh.material = mesh.userData.wire; }
+}
+
+/* ---------- add model from job ---------- */
+let loading = false;
+function overlay(show, title, pct, msg) {
+  const o = $('loadoverlay');
+  o.style.display = show ? 'flex' : 'none';
+  if (title !== undefined) $('loadtitle').textContent = title;
+  $('loadbar').style.width = (pct || 0) + '%';
+  $('loadmsg').textContent = msg || '';
+}
+
+function addJobToScene(job, quiet) {
+  if (loading) return toast('当前正在加载,请稍候');
+  loading = true;
+  if (!quiet) overlay(true, `加载 ${job.id.slice(0, 10)}`, 0, '连接后端…');
+  const loader = new GLTFLoader();
+  loader.load(`/api/jobs/${job.id}/mesh`, g => {
+    const root = g.scene;
+    let tris = 0;
+    root.traverse(o => {
+      if (o.isMesh) {
+        o.castShadow = o.receiveShadow = true;
+        o.userData.root = root;
+        o.userData.origMat = o.material;
+        const t = o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count;
+        tris += t / 3;
+        if (matMode !== 'original') applyMat(o);
+      }
+    });
+    root.userData.jobId = job.id;
+    root.userData.tris = Math.round(tris);
+    // auto-layout: place beside existing objects
+    const n = sceneRoot.children.length;
+    root.position.set(n * 2.5, 0, 0);
+    sceneRoot.add(root);
+    updateStats();
+    select(root);
+    frameObject(root);
+    saveLocal();
+    loading = false;
+    overlay(false);
+    if (!quiet) toast(`已添加 ${job.id.slice(0, 10)} · ${Math.round(tris).toLocaleString()} 面`);
+  }, ev => {
+    if (ev.total) overlay(true, `加载 ${job.id.slice(0, 10)}`,
+      ev.loaded / ev.total * 100,
+      `${(ev.loaded / 1048576).toFixed(1)} / ${(ev.total / 1048576).toFixed(1)} MB`);
+  }, e => {
+    loading = false; overlay(false);
+    toast('加载失败: ' + (e.message || '远端模型不可用'), 4000);
+  });
+}
+
+function frameObject(obj) {
+  const box = new THREE.Box3().setFromObject(obj);
+  if (box.isEmpty()) return;
+  const c = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3()).length();
+  orbit.target.copy(c);
+  camera.position.copy(c).add(new THREE.Vector3(size * .7, size * .45, size * .9));
+  orbit.update();
+}
+
+/* ---------- stats ---------- */
+function updateStats() {
+  let tris = 0;
+  sceneRoot.traverse(o => { if (o.isMesh) {
+    const t = o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count;
+    tris += t / 3; } });
+  $('st-obj').textContent = sceneRoot.children.length;
+  $('st-tri').textContent = Math.round(tris).toLocaleString();
+}
+
+/* ---------- asset library ---------- */
+const stageCN = { features:'特征提取', matching:'匹配视角', mapping:'恢复相机', undistort:'去畸变',
+  interface:'场景转换', densify:'稠密重建', reconstruct:'网格生成', refine:'网格精修', texture:'烘焙纹理',
+  waiting_gpu:'等待 GPU', reconnecting:'连接恢复' };
+const statusCN = { queued:'排队中', running:'运行中', failed:'失败', completed:'完成', canceled:'已取消' };
+
+async function loadJobs() {
+  try {
+    const r = await fetch('/api/jobs');
+    const jobs = await r.json();
+    const box = $('joblist'); box.innerHTML = '';
+    $('jobcount').textContent = jobs.length;
+    for (const j of jobs.slice(0, 20)) {
+      const res = j.result ? JSON.parse(j.result) : {};
+      const g = res.geometryReport || {};
+      const div = document.createElement('div');
+      div.className = 'job';
+      const okTag = j.status === 'completed'
+        ? `<span class="tag ok">${statusCN[j.status]}</span>`
+        : j.status === 'failed' ? `<span class="tag bad">失败</span>`
+        : `<span class="tag warn">${statusCN[j.status] || j.status}</span>`;
+      const uvTag = g.uvTriangles
+        ? `<span class="tag ok">UV ${Math.round(g.uvTriangles / g.triangles * 100)}%</span>`
+        : '';
+      const triTag = g.triangles ? `<span class="tag">${(g.triangles / 1e6).toFixed(2)}M 面</span>`
+        : (res.componentReport ? `<span class="tag">${(res.componentReport.facesAfter / 1e3).toFixed(0)}K 面</span>` : '');
+      const regTag = res.inputImages ? `<span class="tag">输入 ${res.inputImages} 图</span>` : '';
+      div.innerHTML = `<div class="id">${j.id.slice(0, 14)}</div>
+        <div class="meta">${okTag}${uvTag}${triTag}${regTag}</div>
+        <button class="btn add" ${j.status !== 'completed' ? 'disabled' : ''}>添加到场景</button>`;
+      div.querySelector('.add').onclick = e => { e.stopPropagation(); addJobToScene(j); };
+      box.appendChild(div);
+    }
+  } catch (e) { toast('后端不可达: ' + e.message); }
+}
+
+/* ---------- persistence ---------- */
+function saveLocal() {
+  const data = sceneRoot.children.map(r => ({
+    id: r.userData.jobId, p: r.position.toArray(),
+    r: [r.rotation.x, r.rotation.y, r.rotation.z], s: r.scale.x
+  }));
+  localStorage.setItem('sf-studio-scene', JSON.stringify(data));
+}
+async function restoreLocal() {
+  let data; try { data = JSON.parse(localStorage.getItem('sf-studio-scene') || '[]'); } catch { return; }
+  if (!data.length) return;
+  const r = await fetch('/api/jobs'); const jobs = await r.json();
+  for (const item of data) {
+    const j = jobs.find(x => x.id === item.id && x.status === 'completed');
+    if (!j) continue;
+    addJobToScene(j, true);
+    await new Promise(res => { const t = setInterval(() => { if (!loading) { clearInterval(t); res(); } }, 200); });
+    const root = sceneRoot.children[sceneRoot.children.length - 1];
+    if (root && root.userData.jobId === item.id) {
+      root.position.fromArray(item.p);
+      root.rotation.set(...item.r);
+      root.scale.setScalar(item.s);
+    }
+  }
+  select(null); updateStats();
+}
+
+/* ---------- toolbar ---------- */
+$('btn-shot').onclick = () => {
+  renderer.render(scene, camera);
+  const a = document.createElement('a');
+  a.href = renderer.domElement.toDataURL('image/png');
+  a.download = 'studio-view.png'; a.click();
+  toast('视图截图已保存');
+};
+$('btn-export').onclick = () => {
+  if (!sceneRoot.children.length) return toast('场景为空');
+  new GLTFExporter().parse(sceneRoot, buf => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' }));
+    a.download = 'scene.glb'; a.click();
+    toast('场景 GLB 已导出');
+  }, err => toast('导出失败: ' + err), { binary: true });
+};
+$('btn-clear').onclick = () => {
+  while (sceneRoot.children.length) sceneRoot.remove(sceneRoot.children[0]);
+  select(null); updateStats(); saveLocal(); toast('场景已清空');
+};
+$('btn-delete').onclick = () => {
+  if (!selected) return;
+  const id = selected.userData.jobId;
+  sceneRoot.remove(selected); tctl.detach(); select(null); updateStats(); saveLocal();
+  toast('已移除 ' + (id || '').slice(0, 10));
+};
+$('btn-frame').onclick = () => selected && frameObject(selected);
+$('btn-grid').onclick = e => { grid.visible = !grid.visible; e.target.classList.toggle('on', grid.visible); };
+$('btn-shadow').onclick = e => { renderer.shadowMap.enabled = !renderer.shadowMap.enabled;
+  sceneRoot.traverse(o => { if (o.isMesh) o.material.needsUpdate = true; });
+  e.target.classList.toggle('on', renderer.shadowMap.enabled); };
+$('env-int').oninput = e => { renderer.toneMappingExposure = +e.target.value; };
+
+/* ---------- upload modal ---------- */
+const upfile = $('upfile');
+$('btn-upload').onclick = () => $('upmodal').style.display = 'flex';
+$('upclose').onclick = () => { $('upmodal').style.display = 'none'; };
+const drop = $('drop');
+drop.onclick = () => upfile.click();
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('hover'); };
+drop.ondragleave = () => drop.classList.remove('hover');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('hover');
+  if (e.dataTransfer.files.length) submitUpload(e.dataTransfer.files); };
+upfile.onchange = () => upfile.files.length && submitUpload(upfile.files);
+
+async function submitUpload(files) {
+  const list = Array.from(files);
+  if (list.length < 3) return $('upstat').textContent = '⚠ 至少需要 3 张不同视角的照片';
+  const fd = new FormData();
+  list.forEach(f => fd.append('files', f));
+  $('upstat').textContent = `上传 ${list.length} 张中…`;
+  try {
+    const r = await fetch('/api/reconstruction-jobs', { method: 'POST', body: fd });
+    const d = await r.json();
+    if (!r.ok) throw new Error(typeof d.detail === 'string' ? d.detail : JSON.stringify(d.detail));
+    $('upstat').textContent = `✅ 已入队 ${d.id}\n等待云端 GPU 重建…`;
+    pollJob(d.id, list.length);
+  } catch (e) { $('upstat').textContent = '❌ ' + e.message; }
+}
+async function pollJob(id, n) {
+  const stages = { features:10, matching:22, mapping:38, undistort:48, interface:58,
+    densify:72, reconstruct:82, refine:90, texture:96 };
+  const timer = setInterval(async () => {
+    try {
+      const r = await fetch(`/api/jobs/${id}`); const d = await r.json();
+      const p = JSON.parse(d.progress || '{}');
+      const s = stageCN[p.stage] || '等待 GPU';
+      $('upstat').textContent = `⚙ ${s} · 已运行 ${Math.round(p.elapsedSeconds || 0)} 秒\n(id: ${id.slice(0, 14)})`;
+      if (d.status === 'completed') {
+        clearInterval(timer);
+        $('upstat').textContent = `🎉 重建完成!总耗时 ${Math.round((d.result ? JSON.parse(d.result).elapsedSeconds : 0))} 秒\n刷新资产库后添加到场景`;
+        loadJobs();
+      } else if (d.status === 'failed') {
+        clearInterval(timer);
+        $('upstat').textContent = '❌ 重建失败: ' + (d.error || '').slice(0, 160);
+      }
+    } catch {}
+  }, 3000);
+}
+
+/* ---------- keyboard ---------- */
+addEventListener('keydown', e => {
+  if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+  const k = e.key.toLowerCase();
+  if (k === 'q') setMode('select');
+  if (k === 'w') setMode('translate');
+  if (k === 'e') setMode('rotate');
+  if (k === 'r') setMode('scale');
+  if (k === 'f' && selected) frameObject(selected);
+  if ((k === 'delete' || k === 'x') && selected) $('btn-delete').click();
+  if (k === 'escape') select(null);
+});
+
+/* ---------- loop ---------- */
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+(function animate() {
+  requestAnimationFrame(animate);
+  orbit.update();
+  renderer.render(scene, camera);
+})();
+
+/* ---------- boot ---------- */
+loadJobs();
+restoreLocal();
+</script>
+</body>
+</html>

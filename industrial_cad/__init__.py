@@ -1,0 +1,2 @@
+"""Parametric industrial CAD domain."""
+
