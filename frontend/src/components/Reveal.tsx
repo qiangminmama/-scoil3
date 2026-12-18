@@ -11,7 +11,9 @@ export default function Reveal({
   delay?: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [vis, setVis] = useState(false);
+  // During static pre-rendering (no window) keep content visible so crawlers
+  // and no-JS visitors can read it; in the browser the scroll reveal runs.
+  const [vis, setVis] = useState(typeof window === "undefined");
 
   useEffect(() => {
     const el = ref.current;

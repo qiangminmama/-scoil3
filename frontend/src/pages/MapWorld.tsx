@@ -82,7 +82,7 @@ export default function MapWorldPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0b0e14] text-slate-100">
+    <div className="min-h-screen page-bg text-slate-100">
       <Nav />
       <main className="mx-auto max-w-6xl px-6 pb-16 pt-24">
         <h1 className="text-3xl font-semibold tracking-tight">地图生成 3D 模型</h1>
@@ -90,7 +90,7 @@ export default function MapWorldPage() {
           指定景区的 WGS84 范围，从地形高程与地图要素生成可预览、可下载的 GLB。
         </p>
         <div className="mt-8 grid items-start gap-7 lg:grid-cols-[360px_1fr]">
-          <form onSubmit={generate} className="space-y-4 rounded-xl border border-white/10 bg-white/[0.025] p-5">
+          <form onSubmit={generate} className="panel-strong space-y-4 p-5">
             <label className="block space-y-1.5 text-sm">
               <span>景区名称</span>
               <input className={field} value={area.name} maxLength={100} required
@@ -129,7 +129,7 @@ export default function MapWorldPage() {
                 加载 USGS / USDA 航拍地表影像
               </label>
             )}
-            <button className="w-full rounded-lg accent-gradient px-4 py-2.5 text-sm font-semibold disabled:opacity-50" disabled={pending}>
+            <button className="btn-primary w-full" disabled={pending}>
               {pending ? "正在生成地形与网格…" : "生成 3D 模型"}
             </button>
             <div role="status" aria-live="polite" className="text-sm text-rose-300">{error}</div>
@@ -137,9 +137,9 @@ export default function MapWorldPage() {
           <section aria-label="已生成的模型" className="space-y-3">
             <h2 className="text-lg font-medium">已生成的模型</h2>
             {listError && <p className="text-sm text-rose-300">{listError}</p>}
-            {!worlds.length && <p className="rounded-xl border border-white/10 p-5 text-sm text-slate-400">生成完成后，可以在这里预览和下载。</p>}
+            {!worlds.length && <p className="rounded-xl border border-dashed border-white/12 bg-white/[.02] p-5 text-sm text-slate-400">生成完成后，可以在这里预览和下载。</p>}
             {worlds.map((world) => (
-              <article key={world.id} className="rounded-xl border border-white/10 bg-white/[0.025] p-5">
+              <article key={world.id} className="panel card-lift p-5">
                 <h3 className="font-medium">{world.title}</h3>
                 <p className="mt-2 text-xs leading-5 text-slate-400">
                   {world.horizontal_m.map((value) => Math.round(value).toLocaleString()).join(" × ")} 米

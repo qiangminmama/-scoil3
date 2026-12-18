@@ -79,8 +79,27 @@ def test_preserve_small_disconnected_part_and_embedded_texture(tmp_path):
     assert audit["uvTriangles"] == len(mesh.faces)
 
 
-def test_seva_rebuild_uses_image_not_nonexistent_archive(tmp_path):
-    store = Store(tmp_path)
+def test_remove_only_far_floating_island(tmp_path):
+    body = trimesh.creation.icosphere(subdivisions=2, radius=0.5)
+    near = trimesh.creation.box(extents=(0.08, 0.08, 0.08))
+    near.apply_translation((0.58, 0, 0))
+    far = trimesh.creation.box(extents=(0.5, 0.03, 0.03))
+    far.apply_translation((2.5, 0, 0))
+    mesh = trimesh.util.concatenate([body, near, far])
+    source, output = tmp_path / "source.glb", tmp_path / "mesh.glb"
+    mesh.export(source)
+    result = run(source, output, tmp_path / "report.json",
+                 preserve_components=True, remove_floating=True,
+                 floating_margin=0.15, max_floating_area_ratio=0.15)
+    assert result["componentCountBefore"] == 3
+    assert result["componentCountAfter"] == 2
+    assert len(result["floatingRemoved"]) == 1
+    assert result["floatingRemoved"][0]["faces"] == len(far.faces)
+    assert inspect(output)["triangles"] == len(body.faces) + len(near.faces)
+
+
+def test_seva_rebuild_uses_image_not_nonexistent_archive(tmp_path, database_url):
+    store = Store()
     source = store.submit("seva-mvs-v1:test-image")
     store.claim()
     store.finish(source["id"], error="old launch failed")
@@ -92,10 +111,10 @@ def test_seva_rebuild_uses_image_not_nonexistent_archive(tmp_path):
     assert rebuilt["status"] == "queued"
 
 
-def test_new_reference_does_not_reuse_legacy_failed_job(tmp_path):
+def test_new_reference_does_not_reuse_legacy_failed_job(tmp_path, database_url):
     import hashlib
     raw = png(Image.new("RGB", (256, 256), "red"))
-    store = Store(tmp_path)
+    store = Store()
     old = store.submit("seva-mvs-v1:" + hashlib.sha256(raw).hexdigest(), client_id="test")
     worker = dict(online=True, seva=True, mvs=True, host="ip.fz8.suanlix.cn", port=17348)
     with patch.object(main, "ROOT", tmp_path), patch.object(main, "store", store), \
@@ -132,3 +151,91 @@ def test_generated_launch_script_is_valid_bash_and_preserves_details(tmp_path, k
     assert '"completeObject":False' in script
     if kind == "seva-mvs-v1":
         assert "SF_SINGLE_COMPONENT=0 SF_PRESERVE_COMPONENTS=1" in script
+
+
+def test_web_lod_keeps_normal_map(tmp_path):
+    """The browser loads preview.glb/lod1.glb; they must carry the normal map."""
+    from worker.build_lods import export_glb, map_image, web_material
+
+    base = Image.new("RGB", (64, 64), (200, 120, 110))
+    normal = Image.new("RGB", (64, 64), (128, 128, 255))
+    mesh = trimesh.creation.icosphere(subdivisions=1)
+    mesh.visual = trimesh.visual.TextureVisuals(
+        uv=np.zeros((len(mesh.vertices), 2)),
+        material=web_material(base, 64, normal, 64),
+    )
+    out = tmp_path / "lod.glb"
+    export_glb(mesh, out)
+
+    loaded = next(iter(trimesh.load(out, force="scene", process=False).geometry.values()))
+    material = loaded.visual.material
+    assert map_image(material, "baseColorTexture") is not None
+    assert map_image(material, "normalTexture") is not None
+
+    # three.js renders a GLB without NORMAL as pure black, and trimesh only
+    # writes normals that are already cached.
+    header = out.read_bytes()
+    length = int.from_bytes(header[12:16], "little")
+    document = json.loads(header[20:20 + length])
+    attributes = document["meshes"][0]["primitives"][0]["attributes"]
+    assert "NORMAL" in attributes
+
+
+def test_web_lod_without_normal_map_is_unchanged(tmp_path):
+    from worker.build_lods import map_image, web_material
+
+    base = Image.new("RGB", (64, 64), (200, 120, 110))
+    mesh = trimesh.creation.icosphere(subdivisions=1)
+    mesh.visual = trimesh.visual.TextureVisuals(
+        uv=np.zeros((len(mesh.vertices), 2)),
+        material=web_material(base, 64),
+    )
+    out = tmp_path / "lod.glb"
+    mesh.export(out)
+
+    loaded = next(iter(trimesh.load(out, force="scene", process=False).geometry.values()))
+    assert map_image(loaded.visual.material, "normalTexture") is None
+
+
+def test_quality_profile_keeps_remesh_detail():
+    """smooth_iters=20 flattened the surface and left the normal bake ~90% flat."""
+    from worker import pixal_job
+
+    prompt = {
+        "186": {"inputs": {}}, "288": {"inputs": {}}, "233": {"inputs": {}},
+        "94": {"inputs": {}},
+        "224": {"inputs": {"resolution": 1024}},
+        "241": {"inputs": {"resolution": 768, "smooth_iters": 20,
+                           "project_back": 0.0, "band": 1.0}},
+    }
+    out = pixal_job.apply_quality(prompt, "standard")
+    assert out["241"]["inputs"]["smooth_iters"] <= 5
+    assert out["241"]["inputs"]["project_back"] >= 0.9
+    assert out["224"]["inputs"]["resolution"] == pixal_job.QUALITY["standard"]["normal"]
+
+
+def test_weld_then_split_keeps_seam_uvs(tmp_path):
+    """Welding for decimation must be undone on export, or UV seams collapse."""
+    from worker.build_lods import split_wedges, weld_vertices
+
+    # Two triangles meeting along a seam, with duplicated vertices that carry
+    # the two different UVs of that seam.
+    vertices = np.array([
+        [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0],
+    ])
+    faces = np.array([[0, 1, 2], [3, 4, 5]])
+    uv = np.array([
+        [0.0, 0.0], [0.5, 0.0], [0.0, 0.5],
+        [0.6, 0.0], [0.6, 0.4], [0.5, 0.4],
+    ])
+
+    welded, welded_faces, corners = weld_vertices(vertices, faces, uv)
+    assert len(welded) == 4          # the two seam vertices merged
+    assert corners.shape == (2, 3, 2)
+    assert np.allclose(corners[1, 0], [0.6, 0.0])   # corner UVs survive
+
+    new_vertices, new_faces, new_uv = split_wedges(welded, welded_faces, corners)
+    assert len(new_vertices) == 6    # split back into one vertex per (pos, uv)
+    assert np.allclose(new_uv[new_faces[0]], uv[faces[0]])
+    assert np.allclose(new_uv[new_faces[1]], uv[faces[1]])

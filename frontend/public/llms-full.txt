@@ -1,0 +1,84 @@
+# Scoil3 三维工坊 (Scoil3)
+URL: https://www.scoil2.com
+Language: zh-CN
+
+Scoil3 三维工坊：上传一张照片，由 Pixal3D 在 GPU 上生成带 4K/8K PBR 贴图的 3D 模型，支持自动绑定骨骼与动画，一键导出 GLB 用于 UE、Blender 与 three.js。
+
+## Key facts
+- Input: one photo (JPG/PNG/WebP/HEIC/AVIF/JPEG XL), >=256px per side; also accepts 1x4 turnaround sheets and WGS84 map data.
+- Output: GLB (glTF 2.0) with PBR textures (base color, metallic/roughness, normal, AO), usable in Unreal Engine, Blender, three.js.
+- Capabilities: Pixal3D single-image 3D generation, 8K texture baking/upscaling, photo reprojection, automatic rigging and preset animations.
+- Pricing: pay-per-generation credits (no subscription); failed generations automatically refund the credit; Alipay available.
+  - 体验包: 2.90 (3 credits) - 先做 3 个场景，验证效果
+  - 标准包: 9.90 (12 credits) - 最常买的一档，约 ¥0.82 / 次
+  - 工作室包: 29.90 (40 credits) - 批量交付，单价最低
+- Self-hosting: the Pixal3D inference, texture reprojection, job queue and frontend can run on your own GPU machine.
+
+
+## FAQ
+Q: 额度怎么计费？
+A: 按次计费，不订阅。一次额度对应一次完整生成任务（照片/多视图上传 → GPU 形状与贴图生成 → GLB 导出）。充值更多的套餐单价更低。
+
+Q: 什么时候扣额度？
+A: 提交生成任务时扣 1 次；生成失败会立刻退回。同一任务的二次重建、失败重试、下载 GLB 和查看 3D 预览都不再扣额度。
+
+Q: 重建、重试、下载会重复扣费吗？
+A: 不会。同一任务的二次重建、失败重试、下载 GLB 和查看 3D 预览都不再扣额度。
+
+Q: 支付后多久到账？
+A: 支付回调会做签名校验、金额校验并幂等入账，通常几秒内到账。订单页会自动刷新状态。
+
+Q: 未支付的订单会怎样？
+A: 未支付订单 30 分钟后自动过期，过期后不占额度，可以重新下单。
+
+Q: 可以商用吗？
+A: 生成的模型可用于你自己的项目。涉及受监管或高风险场景前，请先核对当前服务条款。
+
+Q: Scoil3 三维工坊是什么？
+A: Scoil3 三维工坊（Scoil3）是一个面向照片与提示词的在线 3D 建模工作台。上传一张照片后，云端 GPU 上的 Pixal3D 会自动完成形状重建、UV 展开、4K/8K PBR 贴图与原图重投影，并支持自动绑定骨骼和预设动画，最终导出 GLB 模型用于 Unreal Engine、Blender 或 three.js。
+
+Q: 如何用一张照片生成 3D 模型？
+A: 打开「单图生成 3D」页面上传一张清晰照片（JPG、PNG、WebP、HEIC、AVIF 或 JPEG XL，单边至少 256px），系统会自动抠背景、裁主体并提交 GPU 生成任务。完成后可在页面旋转预览模型，进入 3D 工作台调整场景并导出 GLB，或直接下载模型文件。
+
+Q: Scoil3 支持哪些输入方式？
+A: 支持单张照片生成 3D、1×4 多视图转面图、自动转面图，以及输入 WGS84 经纬度范围，基于 DEM 地形高程与 OpenStreetMap 建筑、道路数据生成地图 3D 场景。
+
+Q: 生成结果是什么格式？能导入哪些软件？
+A: 主要输出格式为 glTF 2.0 二进制 GLB，包含网格、UV、PBR 材质贴图，并可附带骨骼动画。GLB 可直接导入 Unreal Engine、Blender 以及其他支持 glTF 2.0 的软件，也可通过 three.js 在网页中渲染或通过只读嵌入视图分享。
+
+Q: 贴图分辨率和模型精度如何？
+A: Pixal3D 管线烘焙 4K/8K PBR 贴图（基础色、法线、AO），并支持把原始照片按拟合相机重投影回模型以保留原图颜色和细节；网格可达百万面级，同时提供轻量 LOD 预览。每件资产附带几何报告，记录面数、UV 覆盖、退化面与碎片组件数。
+
+Q: 支持自动绑定骨骼和动画吗？
+A: 支持。UniRig 会预测骨架并完成蒙皮，附带待机、摇摆、弹跳、转圈、摆动等预设程序化动画，可导出带动画的 GLB 直接进入引擎。
+
+Q: Scoil3 怎么收费？
+A: 按次计费、不订阅，充值后获得建场额度：体验包 ¥2.90（3 次）、标准包 ¥9.90（12 次）、工作室包 ¥29.90（40 次）。生成失败会自动退回额度，同一任务的二次重建、重试、下载与预览不重复扣费。
+
+Q: 支持哪些支付方式？
+A: 在线支付目前通过支付宝完成，支付回调会做签名校验、金额校验和幂等入账，通常几秒内到账；未支付订单 30 分钟后自动过期。同时支持在自有 GPU 机器上私有化自托管部署。
+
+Q: 生成一个 3D 模型需要多久？
+A: 单张照片生成通常约 3–6 分钟，具体取决于档位、队列与模型复杂度。任务页会实时显示上传、形状扩散、UV、贴图、重投影等阶段进度，完成后即可预览与下载。
+
+Q: 3D 工作台可以做什么？
+A: 3D 工作台可在浏览器中加载生成的 3D 资产，移动、旋转、缩放并组合多个模型，切换素模、线框和原材质检查，调整 PBR 材质与灯光，进行两点测量，最后导出整个场景的 GLB 或生成只读嵌入视图。
+
+Q: 生成失败会扣额度吗？
+A: 不会。只有提交生成任务时扣 1 次额度；生成失败会自动退回，同一任务的二次重建、失败重试、下载 GLB 和查看 3D 预览都不会重复扣费。
+
+Q: 3D 世界（3DGS）什么时候开放？
+A: 3D 世界板块目前处于即将开放状态，规划用于在线漫游 3D 网格与 3DGS 高斯泼溅场景，支持只读分享、协作标注与多资产世界编排。
+
+Q: Scoil3 适合哪些场景？
+A: 适合游戏与 XR 美术资产、电商 3D 展示、建筑与工业零件可视化、地图与城市 3D 场景、教学演示等需要从照片快速获得带贴图 GLB 的场景。
+
+Q: 生成的模型可以商用吗？数据存储在哪里？
+A: 生成的模型可用于你自己的项目；涉及受监管或高风险场景前，请核对最新服务条款。任务、订单与额度保存在自有数据库中，也支持在自有 GPU 机器上完全自托管，数据不出内网。
+
+Q: 有免费试用吗？
+A: 注册账号即可获得试用额度（1 次），可以先验证生成效果，再决定是否充值套餐。
+
+Q: 界面支持什么语言？
+A: Scoil3 三维工坊支持简体中文与英文界面，可通过顶部导航的语言切换按钮在中文与 EN 之间切换。
+

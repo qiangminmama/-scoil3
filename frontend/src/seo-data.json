@@ -1,0 +1,222 @@
+{
+  "site": {
+    "url": "https://www.scoil2.com",
+    "name": "Scoil3 三维工坊",
+    "shortName": "Scoil3",
+    "locale": "zh_CN",
+    "language": "zh-CN",
+    "description": "Scoil3 三维工坊：上传一张照片，由 Pixal3D 在 GPU 上生成带 4K/8K PBR 贴图的 3D 模型，支持自动绑定骨骼与动画，一键导出 GLB 用于 UE、Blender 与 three.js。",
+    "image": "/models/hero-poster.jpg",
+    "imageAlt": "Scoil3 三维工坊生成的带 PBR 贴图的 3D 模型预览",
+    "imageWidth": 960,
+    "imageHeight": 720,
+    "lastmod": "2026-12-18"
+  },
+  "pages": [
+    {
+      "path": "/",
+      "title": "Scoil3 三维工坊｜照片生成 3D 模型 · PBR 贴图 · GLB 导出",
+      "description": "Scoil3 三维工坊：上传照片，由 Pixal3D 在 GPU 上生成带 4K/8K PBR 贴图的 3D 模型，支持自动绑定骨骼与动画，一键导出 GLB 用于 UE、Blender 与 three.js。",
+      "keywords": "照片生成3D模型,单图生成3D,AI 3D建模,Pixal3D,三维重建,PBR贴图,GLB导出,自动绑定,3D 工作台,Scoil3",
+      "robots": "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1",
+      "changefreq": "weekly",
+      "priority": "1.0",
+      "inSitemap": true,
+      "ssr": true
+    },
+    {
+      "path": "/generate",
+      "crumb": "单图生成 3D",
+      "title": "单图生成 3D 模型｜照片转 3D · PBR 贴图 – Scoil3",
+      "description": "上传一张照片在线生成 3D 模型：Pixal3D 自动完成形状重建、UV 展开、贴图烘焙与原图重投影，实时查看 GPU 生成进度，支持自动绑定动画并下载 GLB。",
+      "keywords": "单图生成3D,照片转3D,图片生成3D模型,AI 3D生成,Pixal3D,GLB下载,自动绑定动画",
+      "robots": "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1",
+      "changefreq": "weekly",
+      "priority": "0.9",
+      "inSitemap": true,
+      "ssr": true
+    },
+    {
+      "path": "/studio",
+      "crumb": "3D 工作台",
+      "title": "3D 工作台｜在线查看、编辑与导出 GLB – Scoil3",
+      "description": "Scoil3 3D 工作台：在浏览器中查看、变换和组合三维模型，切换素模/线框/原材质，编辑 PBR 材质与灯光，两点测量并一键导出场景 GLB，直进 UE、Blender 或 three.js。",
+      "keywords": "3D工作台,在线3D编辑器,GLB导出,three.js,3D场景,模型查看器,PBR材质",
+      "robots": "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1",
+      "changefreq": "weekly",
+      "priority": "0.9",
+      "inSitemap": true,
+      "ssr": true
+    },
+    {
+      "path": "/features",
+      "crumb": "功能",
+      "title": "功能介绍｜照片与单图生成 3D · 自动绑定 · GLB – Scoil3",
+      "description": "了解 Scoil3 三维工坊的完整能力：单图与多视图生成 3D、PBR 贴图与重投影、自动绑定骨骼动画、3D 工作台编排、几何报告与质量门槛，以及 GLB 导出集成。",
+      "keywords": "3D重建功能,单图生成3D,PBR贴图,自动绑定,UniRig,几何报告,glTF,模型导出",
+      "robots": "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1",
+      "changefreq": "weekly",
+      "priority": "0.8",
+      "inSitemap": true,
+      "ssr": true
+    },
+    {
+      "path": "/pricing",
+      "crumb": "价格",
+      "title": "价格与套餐｜体验 ¥2.90 起 · 按次计费 – Scoil3",
+      "description": "Scoil3 充值套餐：体验包 ¥2.90（3 次）、标准包 ¥9.90（12 次）、工作室包 ¥29.90（40 次），按次计费不订阅，支付宝安全支付，生成失败自动退回额度，也支持完全自托管。",
+      "keywords": "Scoil3价格,3D生成价格,照片生成3D费用,支付宝支付,按次计费,3D重建套餐",
+      "robots": "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1",
+      "changefreq": "weekly",
+      "priority": "0.8",
+      "inSitemap": true,
+      "ssr": true
+    },
+    {
+      "path": "/quickstart",
+      "crumb": "快速开始",
+      "title": "快速开始｜四步完成照片生成 3D 模型与 GLB 导出 – Scoil3",
+      "description": "快速了解 Scoil3 使用流程：拍摄与上传照片、GPU 自动生成、在工作台编排导出 GLB、质量验收与几何报告解读，附 TIP3D 精度基准说明。",
+      "keywords": "Scoil3教程,快速开始,照片生成3D教程,GLB导出,几何报告,TIP3D",
+      "robots": "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1",
+      "changefreq": "monthly",
+      "priority": "0.7",
+      "inSitemap": true,
+      "ssr": true
+    },
+    {
+      "path": "/gallery",
+      "crumb": "作品画廊",
+      "title": "作品画廊｜真实生成的 3D 模型案例 – Scoil3",
+      "description": "浏览 Scoil3 平台真实生成的三维模型作品：在线旋转查看带 PBR 贴图的 3D 资产，了解面数、UV 覆盖与贴图尺寸，并可直接下载 GLB 或打开只读嵌入视图。",
+      "keywords": "3D模型作品,3D模型案例,照片重建案例,AI生成3D,GLB模型下载,Scoil3画廊",
+      "robots": "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1",
+      "changefreq": "daily",
+      "priority": "0.8",
+      "inSitemap": true,
+      "ssr": true
+    },
+    {
+      "path": "/map-3d",
+      "crumb": "地图三维",
+      "title": "地图生成 3D 模型｜地形与建筑三维场景 – Scoil3",
+      "description": "输入 WGS84 经纬度范围，基于地形高程与 OpenStreetMap 建筑、道路数据自动生成可预览、可下载的 3D 地图场景 GLB，支持离线导入 OSM/DEM 数据。",
+      "keywords": "地图生成3D,地形3D模型,OSM三维建模,GIS 3D,DEM 地形,城市3D模型,GLB",
+      "robots": "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1",
+      "changefreq": "monthly",
+      "priority": "0.7",
+      "inSitemap": true,
+      "ssr": true
+    },
+    {
+      "path": "/worlds",
+      "crumb": "3D 世界",
+      "title": "3D 世界｜3DGS 场景浏览与分享（即将开放）– Scoil3",
+      "description": "Scoil3 3D 世界板块即将开放：在线漫游重建生成的 3D 网格与 3DGS 高斯泼溅场景，支持只读分享、协作标注与多资产世界编排。",
+      "keywords": "3D世界,3DGS,高斯泼溅,3D场景浏览,3D分享,3D重建",
+      "robots": "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1",
+      "changefreq": "monthly",
+      "priority": "0.6",
+      "inSitemap": true,
+      "ssr": true
+    },
+    {
+      "path": "/jobs",
+      "crumb": "任务列表",
+      "title": "任务列表｜三维重建进度与产物 – Scoil3",
+      "description": "查看 Scoil3 三维重建任务的实时状态、队列进度、执行日志与几何报告，任务完成后可在线预览并下载 GLB 模型产物。",
+      "keywords": "3D重建任务,任务队列,生成进度,GLB下载,Scoil3",
+      "robots": "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1",
+      "changefreq": "daily",
+      "priority": "0.5",
+      "inSitemap": true,
+      "ssr": true
+    },
+    {
+      "path": "/faq",
+      "crumb": "常见问题",
+      "title": "常见问题｜Scoil3 照片生成 3D 模型 · PBR 贴图 · GLB 导出 – Scoil3",
+      "description": "Scoil3 三维工坊常见问题：单张照片生成 3D 模型的输入格式、PBR 贴图与重投影、自动绑定骨骼动画、计费与失败退回、私有化部署与 GLB 导出说明。",
+      "keywords": "Scoil3常见问题,Scoil3 FAQ,照片生成3D模型问题,PBR贴图,GLB导出,自动绑定动画,私有化部署",
+      "robots": "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1",
+      "changefreq": "monthly",
+      "priority": "0.7",
+      "inSitemap": true,
+      "ssr": true
+    },
+    {
+      "path": "/404",
+      "title": "页面不存在（404）– Scoil3 三维工坊",
+      "description": "你访问的页面不存在或已被移动，请返回 Scoil3 三维工坊首页或前往生成 3D 模型。",
+      "robots": "noindex, nofollow",
+      "inSitemap": false,
+      "canonical": false,
+      "ssr": true,
+      "fileName": "404.html"
+    },
+    {
+      "path": "/embed",
+      "title": "3D 模型只读视图 – Scoil3 三维工坊",
+      "description": "Scoil3 三维模型的只读 3D 嵌入视图，可拖拽旋转查看带 PBR 贴图的模型。",
+      "robots": "noindex, nofollow",
+      "inSitemap": false,
+      "canonical": false,
+      "ssr": false,
+      "fileName": "embed.html"
+    },
+    {
+      "path": "/signup",
+      "title": "登录 / 注册 – Scoil3 三维工坊",
+      "description": "登录或注册 Scoil3 三维工坊账号，管理生成任务、订单与建场额度。",
+      "robots": "noindex, nofollow",
+      "inSitemap": false,
+      "canonical": false,
+      "ssr": false
+    },
+    {
+      "path": "/admin",
+      "title": "管理后台 – Scoil3 三维工坊",
+      "description": "Scoil3 三维工坊管理后台。",
+      "robots": "noindex, nofollow",
+      "inSitemap": false,
+      "canonical": false,
+      "ssr": false
+    },
+    {
+      "path": "/forgot",
+      "title": "找回密码 – Scoil3 三维工坊",
+      "description": "找回 Scoil3 三维工坊账号密码。",
+      "robots": "noindex, nofollow",
+      "inSitemap": false,
+      "canonical": false,
+      "ssr": false
+    },
+    {
+      "path": "/reset",
+      "title": "重置密码 – Scoil3 三维工坊",
+      "description": "重置 Scoil3 三维工坊账号密码。",
+      "robots": "noindex, nofollow",
+      "inSitemap": false,
+      "canonical": false,
+      "ssr": false
+    },
+    {
+      "path": "/verify",
+      "title": "邮箱验证 – Scoil3 三维工坊",
+      "description": "验证 Scoil3 三维工坊账号邮箱。",
+      "robots": "noindex, nofollow",
+      "inSitemap": false,
+      "canonical": false,
+      "ssr": false
+    },
+    {
+      "path": "/pay/return",
+      "title": "支付结果 – Scoil3 三维工坊",
+      "description": "查看 Scoil3 三维工坊支付订单结果。",
+      "robots": "noindex, nofollow",
+      "inSitemap": false,
+      "canonical": false,
+      "ssr": false
+    }
+  ]
+}

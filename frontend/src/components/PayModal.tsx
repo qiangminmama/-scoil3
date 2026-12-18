@@ -9,16 +9,15 @@ import {
   Loader2,
   QrCode,
   ShieldCheck,
-  Sparkles,
   X,
 } from "lucide-react";
 import { api, type BillingInfo, type Order } from "../api";
 import { billingChanged } from "../billing";
 
 const PROVIDER_LABEL: Record<string, string> = {
-  mock: "测试支付（不产生真实扣款）",
   alipay: "支付宝",
   stripe: "Stripe Checkout",
+  unconfigured: "支付通道未开通",
 };
 
 function yuan(cents: number): string {
@@ -49,7 +48,7 @@ export function PayModal({
   const [selected, setSelected] = useState<string>(initialPlan ?? "standard");
   const [order, setOrder] = useState<Order | null>(null);
   const [credits, setCredits] = useState<number | null>(null);
-  const [busy, setBusy] = useState<"create" | "mock" | "resume" | null>(null);
+  const [busy, setBusy] = useState<"create" | "resume" | "alipay" | null>(null);
   const [error, setError] = useState("");
   const [paid, setPaid] = useState(false);
 
@@ -140,20 +139,27 @@ export function PayModal({
     }
   }
 
-  async function mockPay() {
+  async function openCashier() {
     if (!order || busy) return;
-    setBusy("mock");
+    setBusy("alipay");
     setError("");
     try {
-      const result = await api.mockPay(order.id);
-      setOrder(result.order);
-      setCredits(result.credits);
-      setPaid(true);
-      billingChanged();
-      onPaid?.();
+      // The API returns the HTML form that alipay.trade.page.pay produced.
+      // Rendering and submitting it here is what actually opens the cashier.
+      const html = await api.alipayForm(order.id);
+      const container = document.createElement("div");
+      container.style.cssText =
+        "position:fixed;inset:0;z-index:2147483647;background:#fff";
+      container.innerHTML = html;
+      document.body.appendChild(container);
+      const form = container.querySelector("form");
+      if (!form) {
+        container.remove();
+        throw new Error("支付宝未返回可提交的支付表单。");
+      }
+      form.submit();
     } catch (err) {
       setError(paymentError(err));
-    } finally {
       setBusy(null);
     }
   }
@@ -233,28 +239,6 @@ export function PayModal({
               </div>
             </div>
 
-            {order.status === "pending" && order.provider === "mock" && (
-              <div className="mt-4 rounded-xl border border-amber-400/25 bg-amber-400/[.07] p-4">
-                <div className="flex items-start gap-2 text-xs leading-relaxed text-amber-100">
-                  <AlertTriangle size={14} className="mt-0.5 shrink-0" />
-                  <span>
-                    当前是测试支付通道：按钮只会把订单标记为已支付并发放额度，不会产生任何真实扣款。
-                    上线前设置 <code className="rounded bg-black/30 px-1 font-mono">SF_PAYMENT_PROVIDER=alipay</code>{" "}
-                    或 <code className="rounded bg-black/30 px-1 font-mono">stripe</code>。
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void mockPay()}
-                  disabled={busy !== null}
-                  className="btn-primary mt-3 w-full"
-                >
-                  {busy === "mock" ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
-                  {busy === "mock" ? "正在确认…" : `模拟支付 ${yuan(order.amount_cents)}`}
-                </button>
-              </div>
-            )}
-
             {order.status === "pending" && order.provider === "alipay" && (
               <div className="mt-4 grid place-items-center rounded-xl border border-white/10 bg-white p-5">
                 {order.qr_code ? (
@@ -263,9 +247,29 @@ export function PayModal({
                     <p className="mt-3 text-xs text-slate-600">用支付宝扫码完成支付，到账后本页自动更新。</p>
                   </>
                 ) : order.pay_url ? (
-                  <a href={order.pay_url} className="btn-primary" target="_blank" rel="noreferrer">
-                    <ExternalLink size={15} /> 前往支付宝收银台
-                  </a>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void openCashier()}
+                      disabled={busy !== null}
+                      className="btn-primary"
+                    >
+                      {busy === "alipay" ? (
+                        <Loader2 size={15} className="animate-spin" />
+                      ) : (
+                        <ExternalLink size={15} />
+                      )}
+                      {busy === "alipay" ? "正在打开收银台…" : "前往支付宝收银台"}
+                    </button>
+                    <a
+                      href={order.pay_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-2 text-xs text-slate-500 underline"
+                    >
+                      打不开收银台？点此在新窗口支付
+                    </a>
+                  </>
                 ) : (
                   <p className="flex items-center gap-2 text-xs text-slate-600">
                     <QrCode size={14} /> 正在获取支付二维码…
@@ -357,10 +361,10 @@ export function PayModal({
               )}
             </div>
 
-            {info?.mock && (
+            {info?.provider === "unconfigured" && (
               <p className="mt-4 flex items-start gap-2 rounded-lg border border-amber-400/20 bg-amber-400/[.05] px-3 py-2 text-[11px] leading-relaxed text-amber-100/80">
                 <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-                当前为测试支付通道，不会真实扣款。生产环境请配置支付宝或 Stripe（见 docs/payments.md）。
+                支付通道正在开通中，暂时无法下单。已购买的额度与账号余额不受影响。
               </p>
             )}
 
@@ -368,7 +372,7 @@ export function PayModal({
               <button
                 type="button"
                 onClick={() => void start()}
-                disabled={busy !== null || !info}
+                disabled={busy !== null || !info || info.provider === "unconfigured"}
                 className="btn-primary"
               >
                 {busy === "create" ? <Loader2 size={15} className="animate-spin" /> : <CreditCard size={15} />}

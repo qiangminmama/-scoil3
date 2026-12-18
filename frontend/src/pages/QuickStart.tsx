@@ -46,8 +46,9 @@ const STEPS = [
 export default function QuickStart() {
   const { t } = useI18n();
   return (
-    <div className="min-h-screen bg-charcoal text-slate-200">
+    <div className="min-h-screen page-bg text-slate-200">
       <Nav />
+      <main id="main">
       <div className="pt-24 pb-8 max-w-4xl mx-auto px-6">
         <p className="text-accent font-mono text-sm mb-3">QUICKSTART</p>
         <h1 className="text-4xl md:text-5xl font-black tracking-tight">{t("快速开始")}</h1>
@@ -90,7 +91,7 @@ export default function QuickStart() {
             ].map(([k, v]) => (
               <div key={k} className="flex gap-2">
                 <span className="font-mono text-accent text-xs">{t(k)}</span>
-                <span className="text-slate-500">{t(v)}</span>
+                <span className="text-slate-400">{t(v)}</span>
               </div>
             ))}
           </div>
@@ -119,6 +120,8 @@ export default function QuickStart() {
           </Link>
         </div>
       </div>
+
+      </main>
 
       <Footer />
     </div>

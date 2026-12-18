@@ -16,10 +16,14 @@ import { useI18n } from "../i18n";
 import Nav from "../components/Nav";
 import Footer from "../components/Footer";
 import { Badge, Empty, Panel, Progress } from "../components/ui";
-import { api, formatJobError, parseProgress, parseResult, type Job, type JobStatus } from "../api";
+import { api, formatJobError, parseProgress, parseResult, type Job, type JobProgress, type JobStatus } from "../api";
 
 const KIND_LABEL: Record<string, string> = {
   "mvs-v1": "照片重建",
+  "seva-v1": "单图生成（SEVA）",
+  "pixal-v1": "单图生成（Pixal3D）",
+  "pixal-mv-v1": "多视图生成（Pixal3D MV）",
+  "pixal-auto-v1": "自动转面图生成（SEVA + Pixal3D MV）",
   "triposr-v1": "单图生成",
   "mvs-local-v1": "本地重建",
 };
@@ -39,6 +43,8 @@ const STAGE_ORDER = [
 
 const STAGE_LABEL: Record<string, string> = {
   waiting_gpu: "等待 GPU",
+  preparing: "准备任务",
+  generating: "GPU 生成",
   features: "提取特征",
   matching: "匹配视图",
   mapping: "相机校准",
@@ -85,9 +91,17 @@ function timeAgo(unix: number): string {
   return `${Math.floor(s / 86400)} 天前`;
 }
 
-function percentOf(job: Job, stage?: string | null): number {
+function percentOf(job: Job, progress?: JobProgress | null): number {
   if (job.status === "completed") return 100;
   if (job.status === "queued") return 0;
+  if (["pixal-v1", "pixal-mv-v1", "pixal-auto-v1"].includes(kindOf(job))) {
+    // ComfyUI reports node/step progress; fall back to the coarse stages.
+    if (typeof progress?.fraction === "number") return Math.min(99, 16 + progress.fraction * 70);
+    if (progress?.stage === "postprocess") return 92;
+    if (progress?.stage === "preparing") return 8;
+    return 20;
+  }
+  const stage = progress?.stage;
   const index = stage ? STAGE_ORDER.indexOf(stage) : -1;
   const base = (Math.max(0, index) + (job.status === "running" ? 0.55 : 0)) / STAGE_ORDER.length;
   return job.status === "failed" ? Math.max(5, base * 100) : Math.min(99, base * 100);
@@ -100,8 +114,9 @@ function JobThumb({ job }: { job: Job }) {
     return (
       <img
         src={src}
-        alt=""
+        alt={`3D 重建任务 ${job.id.slice(0, 8)} 模型预览`}
         loading="lazy"
+        decoding="async"
         onError={() => setBroken(true)}
         className="h-full w-full object-cover"
       />
@@ -124,15 +139,17 @@ function JobCard({
   job,
   open,
   onToggleLog,
+  onShowViews,
 }: {
   job: Job;
   open: boolean;
   onToggleLog: () => void;
+  onShowViews: () => void;
 }) {
   const p = parseProgress(job);
   const res = parseResult(job);
   const stage = p?.stage ? (STAGE_LABEL[p.stage] ?? p.stage) : "";
-  const percent = percentOf(job, p?.stage);
+  const percent = percentOf(job, p);
   const triangles = res?.geometryReport?.triangles;
   const elapsed = p?.elapsedSeconds ? `${Math.floor(p.elapsedSeconds / 60)}m${p.elapsedSeconds % 60}s` : "";
 
@@ -151,9 +168,9 @@ function JobCard({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-[12px] text-slate-300">{job.id.slice(0, 12)}</span>
-                <span className="text-[11px] text-slate-500">{KIND_LABEL[kindOf(job)] ?? kindOf(job)}</span>
+                <span className="text-[11px] text-slate-400">{KIND_LABEL[kindOf(job)] ?? kindOf(job)}</span>
               </div>
-              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
                 <span>{timeAgo(job.created)}</span>
                 {stage && <span className="text-sky-300/90">{stage}</span>}
                 {elapsed && <span className="num">{elapsed}</span>}
@@ -162,7 +179,7 @@ function JobCard({
                 )}
               </div>
             </div>
-            <span className="num shrink-0 text-[11px] text-slate-600">{Math.round(percent)}%</span>
+            <span className="num shrink-0 text-[11px] text-slate-400">{Math.round(percent)}%</span>
           </div>
 
           <div className="mt-2.5">
@@ -174,6 +191,17 @@ function JobCard({
           </div>
         </div>
       </div>
+
+      {job.status === "failed" && (
+        <div className="mx-4 mb-3 flex flex-wrap items-center gap-2">
+          <button type="button" onClick={onShowViews} className="btn-ghost !px-3 !py-1.5 text-xs">
+            <ImageIcon size={13} /> 查看生成视角
+          </button>
+          <span className="text-[11px] text-slate-400">
+            失败时也保留模型生成的图，方便判断是素材角度、配准还是算力问题。
+          </span>
+        </div>
+      )}
 
       {job.status === "failed" && job.error && (
         <p className="mx-4 mb-3 line-clamp-2 rounded-lg border border-rose-400/20 bg-rose-400/[.06] px-3 py-2 text-[11px] leading-relaxed text-rose-200/85">
@@ -204,7 +232,7 @@ function JobCard({
             href={`/api/jobs/${job.id}/mesh.png`}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 text-slate-500 transition-colors hover:text-slate-300"
+            className="inline-flex items-center gap-1 text-slate-400 transition-colors hover:text-slate-300"
           >
             <ImageIcon size={13} /> 贴图
           </a>
@@ -225,6 +253,83 @@ function JobCard({
   );
 }
 
+function ViewsDialog({ job, onClose }: { job: Job | null; onClose: () => void }) {
+  const [views, setViews] = useState<string[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!job) return;
+    setViews(null);
+    setError(null);
+    api
+      .jobViews(job.id)
+      .then((result) => setViews(result.views))
+      .catch((err) => setError(err instanceof Error ? err.message : String(err)));
+  }, [job]);
+
+  if (!job) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      role="dialog"
+      onClick={onClose}
+    >
+      <div
+        className="max-h-[85vh] w-full max-w-5xl overflow-auto rounded-2xl border border-white/12 bg-[rgba(10,16,27,.92)] p-5 shadow-2xl backdrop-blur-2xl"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="mb-3 flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold text-slate-100">生成视角</h2>
+            <p className="mt-1 text-xs text-slate-400">
+              任务 {job.id.slice(0, 12)} ·{" "}
+              {views ? `${views.length} 帧` : error ? "读取失败" : "加载中…"}
+            </p>
+          </div>
+          <button type="button" className="btn-ghost !px-3 !py-1.5 text-xs" onClick={onClose}>
+            关闭
+          </button>
+        </div>
+
+        {job.error && (
+          <p className="mb-3 rounded-lg border border-rose-400/20 bg-rose-400/[.06] px-3 py-2 text-[11px] leading-relaxed text-rose-200/85">
+            {formatJobError(job.error)}
+          </p>
+        )}
+        {error && <p className="mb-3 text-xs text-rose-300">{error}</p>}
+        {views && views.length === 0 && (
+          <p className="py-8 text-sm text-slate-400">
+            这个任务没有保存生成视角（只有单图生成的任务会保存）。
+          </p>
+        )}
+        {views && views.length > 0 && (
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6">
+            {views.map((src) => (
+              <a
+                key={src}
+                href={src}
+                target="_blank"
+                rel="noreferrer"
+                className="block overflow-hidden rounded-lg border border-white/10 bg-black/40"
+                title={src.split("/").pop()}
+              >
+                <img
+                  src={src}
+                  alt={`模型视角图 ${src.split("/").pop() ?? ""}`}
+                  loading="lazy"
+                  decoding="async"
+                  className="h-36 w-full object-cover"
+                />
+              </a>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function JobsPage() {
   const { t } = useI18n();
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -232,6 +337,7 @@ export default function JobsPage() {
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [openLog, setOpenLog] = useState<string | null>(null);
+  const [viewsFor, setViewsFor] = useState<Job | null>(null);
   const [workerOnline, setWorkerOnline] = useState<boolean | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [nonce, setNonce] = useState(0);
@@ -300,8 +406,9 @@ export default function JobsPage() {
   }, [jobs, filter, query]);
 
   return (
-    <div className="min-h-screen bg-charcoal text-slate-200">
+    <div className="min-h-screen page-bg text-slate-200">
       <Nav />
+      <main id="main">
       <header className="relative overflow-hidden border-b border-white/[.06]">
         <div className="pointer-events-none absolute inset-0 grid-bg" />
         <div className="relative mx-auto max-w-6xl px-5 pb-8 pt-24 md:px-6">
@@ -314,7 +421,7 @@ export default function JobsPage() {
               </p>
             </div>
             <div className="flex items-center gap-4">
-              <span className="inline-flex items-center gap-2 text-[11px] text-slate-500">
+              <span className="inline-flex items-center gap-2 text-[11px] text-slate-400">
                 <span className={active ? "dot-live" : "h-2 w-2 rounded-full bg-slate-600"} />
                 {active ? "实时刷新中" : "暂无进行中任务"}
               </span>
@@ -340,7 +447,7 @@ export default function JobsPage() {
             ].map((tile) => (
               <div key={tile.label} className="panel px-4 py-3">
                 <div className={`num text-2xl font-semibold ${tile.tone}`}>{tile.value}</div>
-                <div className="mt-0.5 text-[11px] text-slate-500">{tile.label}</div>
+                <div className="mt-0.5 text-[11px] text-slate-400">{tile.label}</div>
               </div>
             ))}
           </div>
@@ -359,7 +466,7 @@ export default function JobsPage() {
         )}
 
         <div className="mb-5 flex flex-wrap items-center gap-2">
-          <ListFilter size={16} className="text-slate-500" />
+          <ListFilter size={16} className="text-slate-400" />
           {FILTERS.map((f) => (
             <button
               key={f}
@@ -376,28 +483,28 @@ export default function JobsPage() {
                     : f === "completed"
                       ? t("已完成")
                       : t("失败")}
-              <span className="num text-slate-500">{counts[f] ?? 0}</span>
+              <span className="num text-slate-400">{counts[f] ?? 0}</span>
             </button>
           ))}
           <label className="ml-auto flex items-center gap-2 rounded-xl border border-white/10 bg-black/25 px-3 py-1.5">
-            <Search size={14} className="text-slate-500" />
+            <Search size={14} className="text-slate-400" />
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="搜索任务号 / 类型 / 错误"
-              className="w-52 bg-transparent text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none"
+              className="w-52 bg-transparent text-xs text-slate-200 placeholder:text-slate-400 focus:outline-none"
             />
           </label>
         </div>
 
         {loading ? (
-          <div className="flex items-center gap-2 py-16 text-sm text-slate-500">
+          <div className="flex items-center gap-2 py-16 text-sm text-slate-400">
             <Loader2 size={15} className="animate-spin" /> 连接后端…
           </div>
         ) : shown.length === 0 ? (
           <Empty>
             <div className="flex flex-col items-center gap-2">
-              <Box size={24} className="text-slate-600" />
+              <Box size={24} className="text-slate-400" />
               <p>{query || filter !== "all" ? "没有匹配的任务。" : "还没有任务。去提示词生成或上传照片开始第一单。"}</p>
               <Link to="/generate" className="mt-1 text-sky-300 hover:underline">
                 提示词生成 3D →
@@ -412,12 +519,15 @@ export default function JobsPage() {
                 job={job}
                 open={openLog === job.id}
                 onToggleLog={() => setOpenLog((current) => (current === job.id ? null : job.id))}
+                onShowViews={() => setViewsFor(job)}
               />
             ))}
           </div>
         )}
       </div>
+      </main>
       <Footer />
+      <ViewsDialog job={viewsFor} onClose={() => setViewsFor(null)} />
     </div>
   );
 }

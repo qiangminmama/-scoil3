@@ -1,6 +1,10 @@
 # Scoil3 on the server: React build, nginx gateway, backend API and the GPU-job runner.
 #
 #   docker compose up -d --build          deploy or update
+#
+# Secrets: SF_POSTGRES_PASSWORD must be visible to compose for interpolation, so
+# put it in a .env file next to this file (mode 600), not only in deploy.env.
+# The password is generated on the server and never committed.
 #   docker compose logs -f backend        API log
 #   docker compose logs -f runner         GPU-job runner log
 #   docker compose restart runner         restart the runner (picks up deploy.env changes)
@@ -11,6 +15,25 @@
 name: scoil3-frontend
 
 services:
+  # PostgreSQL for jobs, accounts, orders and credits. Data lives in a named
+  # volume; the port is not published to the host, only the compose network sees it.
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: scoil3
+      POSTGRES_USER: sf
+      POSTGRES_PASSWORD: ${SF_POSTGRES_PASSWORD:?set SF_POSTGRES_PASSWORD in deploy.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sf -d scoil3"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging:
+      options: { max-size: "10m", max-file: "3" }
+
   frontend:
     build: ./frontend
     image: scoil3-frontend:latest
@@ -34,8 +57,12 @@ services:
       - ./deploy.env
     environment:
       SF_DATA_DIR: /data
+      SF_DATABASE_URL: postgresql://sf:${SF_POSTGRES_PASSWORD}@postgres:5432/scoil3
     volumes:
       - /opt/scoil3-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
     expose:
       - "8016"
     healthcheck:
@@ -57,11 +84,14 @@ services:
       - ./deploy.env
     environment:
       SF_DATA_DIR: /data
+      SF_DATABASE_URL: postgresql://sf:${SF_POSTGRES_PASSWORD}@postgres:5432/scoil3
     volumes:
       - /opt/scoil3-data:/data
     depends_on:
       backend:
         condition: service_started
+      postgres:
+        condition: service_healthy
     logging:
       options: { max-size: "10m", max-file: "3" }
 
@@ -73,15 +103,21 @@ services:
       - backend
     ports:
       - "80:80"
+      - "443:443"
     environment:
       FRONTEND_UPSTREAM: frontend:8080
       API_UPSTREAM: backend:8016
     volumes:
       - ./gateway/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./gateway/certs:/etc/nginx/certs:ro
+      - ./certbot/www:/var/www/certbot:ro
+      - ./certbot/conf:/etc/letsencrypt:ro
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      test: ["CMD", "wget", "-q", "--no-check-certificate", "-O", "/dev/null", "https://127.0.0.1/"]
       interval: 30s
       timeout: 5s
       retries: 3
     logging:
       options: { max-size: "10m", max-file: "3" }
+volumes:
+  pgdata:

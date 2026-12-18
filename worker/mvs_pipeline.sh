@@ -178,6 +178,11 @@ TEXTURE_OUTLIER="${SF_TEXTURE_OUTLIER:-$D_TEXTURE_OUTLIER}"
 MESH_REPAIR="${SF_MESH_REPAIR:-1}"
 SMOOTH="${SF_SMOOTH:-0}"
 FUSE_VIEWS="${SF_FUSE_VIEWS:-3}"
+# Neighbour views sampled per depth estimate. 8 is OpenMVS default; fewer
+# views trade a little occlusion robustness for a large speed-up.
+DENSIFY_VIEWS="${SF_DENSIFY_VIEWS:-8}"
+# Refinement pyramid levels (2 = coarse+fine, 1 = coarse only).
+REFINE_SCALES="${SF_REFINE_SCALES:-2}"
 ENABLE_REFINE="${SF_ENABLE_REFINE:-$D_ENABLE_REFINE}"
 REFINE_TIMEOUT_SECONDS="${SF_REFINE_TIMEOUT_SECONDS:-3600}"
 GLOBAL_SEAM_LEVELING="${SF_GLOBAL_SEAM_LEVELING:-$D_GLOBAL_SEAM}"
@@ -385,7 +390,7 @@ if has_opt --cuda-device "$MVS/DensifyPointCloud"; then
 fi
 run_stage densify "$WS/mvs/densify.log" "$MVS/DensifyPointCloud" -i "$WS/mvs/scene.mvs" \
   -o "$WS/mvs/scene_dense.mvs" "${MVS_CUDA[@]}" --max-resolution "$DENSIFY_MAX_RESOLUTION" \
-  --number-views 8 --number-views-fuse "$FUSE_VIEWS" "${DENSIFY_EXTRA[@]}"
+  --number-views "$DENSIFY_VIEWS" --number-views-fuse "$FUSE_VIEWS" "${DENSIFY_EXTRA[@]}"
 
 # Four diffusion "views" can pass camera calibration yet still disagree about
 # geometry; OpenMVS then fuses nothing and ReconstructMesh segfaults on an
@@ -429,7 +434,7 @@ if [ "$ENABLE_REFINE" = "1" ]; then
   if run_stage refine "$WS/mvs/refine.log" timeout --signal=TERM --kill-after=60s \
       "${REFINE_TIMEOUT_SECONDS}s" "$MVS/RefineMesh" -i "$WS/mvs/scene_mesh.mvs" \
       -o "$WS/mvs/scene_refined.ply" "${REFINE_CUDA[@]}" \
-      --resolution-level 0 --max-views 6 --scales 2 --decimate "$REFINE_DECIMATE" \
+      --resolution-level 0 --max-views 6 --scales "$REFINE_SCALES" --decimate "$REFINE_DECIMATE" \
       --close-holes 0 --ensure-edge-size 1 --max-face-area 16 --reduce-memory 1 \
     && [ -s "$WS/mvs/scene_refined.mvs" ]; then
     TEXTURE_INPUT="$WS/mvs/scene_refined.mvs"
@@ -487,6 +492,17 @@ else
   warn "mesh repair skipped (no trimesh on the GPU host or SF_MESH_REPAIR=0)"
 fi
 "$PY" "$WS/orient_glb.py" "$WS/mvs/mesh.glb"
+# Delivery LODs: the full mesh is often 50-200 MB with ~1M faces, which no
+# browser or engine imports happily. Build a preview (what /worlds loads) and a
+# low LOD from the same textured mesh; both keep the source texture.
+if [ "${SF_BUILD_LODS:-1}" = "1" ] && "$PY" -c 'import trimesh, fast_simplification' >/dev/null 2>&1; then
+  [ -f "$WS/build_lods.py" ] || cp "/root/spatialforge-rebuild/build_lods.py" "$WS/build_lods.py"
+  "$PY" "$WS/build_lods.py" "$WS/mvs/mesh.glb" >> "$WS/mvs/lods.log" 2>&1 \
+    || warn "LOD generation failed (see mvs/lods.log)"
+else
+  warn "LOD generation skipped (trimesh/fast_simplification unavailable or SF_BUILD_LODS=0)"
+fi
+
 if "$PY" -c 'import numpy, trimesh' >/dev/null 2>&1; then
   "$PY" "$WS/inspect_asset.py" \
     "$WS/mvs/mesh.glb" "$WS/quality-report.json"

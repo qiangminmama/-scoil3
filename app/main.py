@@ -1,7 +1,10 @@
 import hashlib
+import hmac
 import io
 import json
+import logging
 import os
+import time
 import re
 import shlex
 import zipfile
@@ -11,11 +14,23 @@ from pathlib import Path
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
+
+try:  # iPhone photos arrive as HEIC, which Pillow does not decode by itself.
+    from pillow_heif import register_heif_opener
+
+    register_heif_opener()
+except ImportError:  # optional outside the container image
+    pass
+
+try:  # Some editors export JPEG XL while keeping a .png name.
+    import pillow_jxl  # noqa: F401  (registers the JXL opener on import)
+except ImportError:  # optional outside the container image
+    pass
 
 from app.generated_views import (
     ANGLES,
@@ -26,6 +41,9 @@ from app.generated_views import (
     ssh_views,
 )
 from app.store import Store
+from app import auth, payments
+from app.billing_routes import build_billing_router, install_error_handlers
+from app.admin_routes import build_admin_router
 from app.remote import RemoteError
 from app.local_world import router as local_worlds_router
 from industrial_cad.models import BracketParameters
@@ -37,6 +55,69 @@ from industrial_cad.sketch_recognition import create_envelope_document, recogniz
 
 ROOT = Path(os.environ.get("SF_DATA_DIR", Path(__file__).resolve().parents[1] / "data"))
 store = Store(ROOT)
+billing = payments.Billing(store)
+
+
+def _client_id(request: Request, header: str | None) -> str:
+    """Credit identity: the signed-in account, else the browser's X-SF-Client."""
+    user = auth.user_from_token(store, request.cookies.get(auth.SESSION_COOKIE))
+    if user is not None:
+        return f"user:{user['id']}"
+    if payments.enforced():
+        # Formal credit model: jobs belong to an account, so generation requires
+        # sign-in. Anonymous visitors can browse and buy first; their credits are
+        # merged into the account on sign-in.
+        raise HTTPException(401, "请先登录后再生成。")
+    value = (header or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9-]{8,64}", value):
+        raise HTTPException(400, "缺少有效的 X-SF-Client 标识。")
+    return value
+
+
+def _require_signin(request: Request) -> None:
+    """Gate job creation before any upload is processed when billing is on."""
+    if not payments.enforced():
+        return
+    user = auth.user_from_token(store, request.cookies.get(auth.SESSION_COOKIE))
+    if user is None:
+        raise HTTPException(401, "请先登录后再生成。")
+    if payments.require_email_verify() and not user.get("email_verified"):
+        raise HTTPException(403, "请先验证邮箱后再生成。")
+
+
+def _reused_marker(job, started: float):
+    """Flag a job row that already existed for this exact input."""
+    if job is None:
+        return job
+    try:
+        if float(job.get("created") or 0) + 1.0 < started:
+            job = dict(job)
+            job["reused"] = True
+    except (TypeError, ValueError):
+        pass
+    return job
+
+
+def _charge_job(client_id: str, kind: str, digest: str) -> str:
+    """Charge one credit per input; retries of a finished input stay free."""
+    if store.completed_input(kind, digest):
+        return "already"
+    return billing.reserve(client_id, payments.build_ref(client_id, kind, digest))
+
+# Optional direct delivery: the GPU host serves large GLBs itself (signed URLs),
+# so browsers skip the Hong Kong relay.
+ASSET_BASE = os.environ.get("SF_ASSET_BASE", "").strip().rstrip("/")
+ASSET_SECRET = os.environ.get("SF_ASSET_SECRET", "").strip()
+ASSET_TTL = int(os.environ.get("SF_ASSET_TTL", "3600") or 3600)
+
+
+def direct_asset_url(job_id: str, name: str) -> str | None:
+    if not ASSET_BASE or len(ASSET_SECRET) < 16:
+        return None
+    expires = int(time.time()) + ASSET_TTL
+    digest = hmac.new(ASSET_SECRET.encode(), f"{job_id}/{name}:{expires}".encode(),
+                      hashlib.sha256).hexdigest()[:32]
+    return f"{ASSET_BASE}/f/{job_id}/{name}?exp={expires}&sig={digest}"
 design_sessions = DesignSessions(ROOT)
 
 
@@ -47,6 +128,23 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="SpatialForge Rebuild", version="0.1.0", lifespan=lifespan)
 app.include_router(local_worlds_router)  # self-hosted reconstructions: /api/local-worlds/*
+app.include_router(build_billing_router(store))  # credits, orders, payment callbacks
+app.include_router(build_admin_router(store))  # admin panel: plans, quality, gallery
+install_error_handlers(app)  # BillingError / AuthError -> JSON {"detail": ...}
+
+
+@app.middleware("http")
+async def api_responses_are_private(request, call_next):
+    """JSON API responses are user/job data; never let a shared cache store them."""
+    response = await call_next(request)
+    content_type = response.headers.get("content-type", "")
+    if (
+        request.url.path.startswith("/api/")
+        and content_type.startswith("application/json")
+        and "cache-control" not in response.headers
+    ):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 WEB = Path(__file__).resolve().parents[1] / "web"
 DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 KITS = ROOT / "kits"  # CC0 Kenney GLB asset kits (data/kits/<kit>/<model>.glb)
@@ -209,11 +307,33 @@ def industrial_file(design_id: str, filename: str):
     )
 
 
+_INTERNAL_PATH = re.compile(r"(?:/root|/home|/opt|/data|[A-Za-z]:\\)[^\s'\"<>]*")
+
+
+def public_job(row) -> dict:
+    """Strip infrastructure identifiers before a job leaves the API.
+
+    The job list is public, but remote workspace paths, client identifiers and
+    absolute paths inside error strings are not part of the product surface.
+    """
+    job = dict(row)
+    job.pop("remote_workspace", None)
+    job.pop("client_id", None)
+    error = job.get("error")
+    if isinstance(error, str):
+        job["error"] = _INTERNAL_PATH.sub("<internal>", error)
+    return job
+
+
 @app.get("/api/jobs")
 def jobs():
-    with store.connect() as conn:
-        rows = conn.execute("SELECT * FROM jobs ORDER BY created DESC LIMIT 30").fetchall()
-    return [dict(row) for row in rows]
+    return [public_job(row) for row in store.list_jobs(30)]
+
+
+def _asset_name(row) -> str:
+    if (row.get("request_key") or "").startswith("rig-v1:"):
+        return "rigged.glb"
+    return "mesh.glb"
 
 
 def completed_mesh(job_id: str):
@@ -222,7 +342,7 @@ def completed_mesh(job_id: str):
         raise HTTPException(404, "Job not found")
     if row["status"] != "completed":
         raise HTTPException(409, "Mesh generation is not complete")
-    return row, ROOT / "outputs" / job_id / "mesh.glb"
+    return row, ROOT / "outputs" / job_id / _asset_name(row)
 
 
 def remote_mesh_response(job_id: str, disposition: str):
@@ -238,7 +358,7 @@ def remote_mesh_response(job_id: str, disposition: str):
         raise HTTPException(404, "Job not found")
     workspace = row.get("remote_workspace") if row else None
     workspace = workspace or f"/root/spatialforge-rebuild/jobs/{job_id}"
-    if row["request_key"].startswith("mvs-v1:"):
+    if row["request_key"].startswith(("mvs-v1:", "pixal-v1:", "pixal-mv-v1:", "pixal-auto-v1:")):
         remote_path = f"{workspace}/mvs/mesh.glb"
     elif row["request_key"].startswith("triposr-v1:"):
         remote_path = f"{workspace}/output/0/mesh.glb"
@@ -248,30 +368,18 @@ def remote_mesh_response(job_id: str, disposition: str):
     local_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         remote = Remote()
-        size = int(remote.command(f"stat -c %s -- {shlex.quote(remote_path)}", timeout=30))
-        # kick off a detached pscp pull once; it survives this request and
-        # completes on its own — the endpoint serves whatever is cached now
-        marker = local_path.with_suffix(".pulling")
-        if not marker.exists() and not (local_path.is_file() and _glb_intact(local_path)):
-            marker.write_text("pulling")
-            import subprocess as _sp
-            env = {**os.environ, "SF_REMOTE_PASSWORD": remote.password}
-            _sp.Popen(
-                [str(Path(os.environ.get("SF_PUTTY_DIR", r"C:\Program Files\PuTTY")) / "pscp.exe"),
-                 "-batch", "-pw", env["SF_REMOTE_PASSWORD"],
-                 "-P", str(remote.port),
-                 "-hostkey", os.environ.get("SF_REMOTE_HOSTKEY", "SHA256:dXGjb3tKck8FaHv5e1Ffpexsq8mf0KI7/asrbp5RHRE"),
-                 f"{remote.user}@{remote.host}:{remote_path}", str(local_path)],
-                stdout=open(os.environ.get("SF_PULL_LOG", str(ROOT / "pull.log")), "ab"),
-                stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
-                creationflags=0x00000008 | 0x00000200 | getattr(_sp, "CREATE_NO_WINDOW", 0),
-            )
+        size = remote.file_size(remote_path)
+        # Pull once over the same tested SSH transport and serve the cached GLB.
+        # The old Windows-only pscp path could never work inside the Linux
+        # backend container, leaving every mesh stuck at "pulling".
+        if not (local_path.is_file() and _glb_intact(local_path)):
+            remote.download(remote_path, local_path)
         if local_path.is_file() and _glb_intact(local_path):
             return FileResponse(
                 local_path,
                 media_type="model/gltf-binary",
                 filename=f"SpatialForge-{job_id}.glb",
-                headers={"Cache-Control": "no-store"},
+                headers={"Cache-Control": "private, no-cache"},
             )
         # not cached yet (or truncated partial) — client should retry shortly
         partial = local_path.stat().st_size if local_path.is_file() else 0
@@ -304,10 +412,39 @@ def _glb_intact(path: Path) -> bool:
 
 
 @app.get("/api/jobs/{job_id}/mesh")
-def mesh(job_id: str, remote: bool = False):
+def mesh(job_id: str, remote: bool = False, lod: int = 0):
+    early = store.get(job_id)
+    if early is not None and early["status"] == "running" and lod == 0             and early.get("remote_workspace")             and not (early.get("request_key") or "").startswith("rig-v1:"):
+        # ComfyUI writes mesh.glb before the worker builds LODs/projections.
+        # With direct assets the browser can show it while post-processing
+        # continues, so the model appears without waiting for that phase.
+        direct = direct_asset_url(job_id, "mesh.glb")
+        if direct:
+            return RedirectResponse(direct, status_code=302)
     row, path = completed_mesh(job_id)
     if remote:
         return remote_mesh_response(job_id, "inline")
+    if row.get("remote_workspace"):
+        name = _asset_name(row)
+        direct = direct_asset_url(job_id, "preview.glb" if lod > 0 and name == "mesh.glb" else name)
+        if direct:
+            return RedirectResponse(direct, status_code=302)
+    # `worker/build_lods.py` writes preview.glb (~80k faces) and lod1.glb
+    # (~20k faces) next to the full mesh. Viewers ask for ?lod=1; fall back to
+    # the full mesh when the LOD has not been built or is truncated.
+    if lod > 0:
+        names = ("preview.glb", "lod1.glb") if lod == 1 else ("lod1.glb", "preview.glb")
+        for name in names:
+            candidate = path.with_name(name)
+            if candidate.is_file() and _glb_intact(candidate):
+                return FileResponse(
+                    candidate,
+                    media_type="model/gltf-binary",
+                    filename=f"{job_id}-lod{lod}.glb",
+                    # LODs are re-baked in place; revalidate each load so a
+                    # refreshed page never shows the previous downgrade.
+                    headers={"Cache-Control": "private, no-cache"},
+                )
     if path.is_file():
         try:
             intact = _glb_intact(path)
@@ -318,7 +455,7 @@ def mesh(job_id: str, remote: bool = False):
                 path,
                 media_type="model/gltf-binary",
                 filename=f"{job_id}.glb",
-                headers={"Cache-Control": "no-store"},
+                headers={"Cache-Control": "private, no-cache"},
             )
         if intact is False:
             try:
@@ -335,6 +472,9 @@ def mesh(job_id: str, remote: bool = False):
 def export_mesh(job_id: str):
     row, path = completed_mesh(job_id)
     if row.get("remote_workspace"):
+        direct = direct_asset_url(job_id, "mesh.glb")
+        if direct:
+            return RedirectResponse(direct, status_code=302)
         return remote_mesh_response(job_id, "attachment")
     if path.is_file():
         if not _glb_intact(path):
@@ -348,13 +488,77 @@ def export_mesh(job_id: str):
     raise HTTPException(404, "Completed mesh is not available")
 
 
+@app.get("/api/jobs/{job_id}/mesh-projected")
+def mesh_projected(job_id: str, lod: int = 0):
+    """The same mesh with the input photo re-projected onto its base colour."""
+    row = store.get(job_id)
+    if row is None:
+        raise HTTPException(404, "Job not found")
+    if row["status"] != "completed":
+        raise HTTPException(404, "Projected mesh is not available")
+    if row.get("remote_workspace"):
+        direct = direct_asset_url(
+            job_id, "mesh-projected-lod1.glb" if lod > 0 else "mesh-projected.glb")
+        if direct:
+            return RedirectResponse(direct, status_code=302)
+    path = ROOT / "outputs" / job_id / "mesh-projected.glb"
+    if not path.is_file():
+        raise HTTPException(404, "Projected mesh is not available")
+    if lod > 0:
+        for name in ("mesh-projected-lod1.glb", "mesh-projected-preview.glb"):
+            candidate = path.with_name(name)
+            if candidate.is_file():
+                return FileResponse(
+                    candidate,
+                    media_type="model/gltf-binary",
+                    filename=f"{job_id}-projected-lod{lod}.glb",
+                    headers={"Cache-Control": "private, no-cache"},
+                )
+    return FileResponse(
+        path,
+        media_type="model/gltf-binary",
+        filename=f"{job_id}-projected.glb",
+        headers={"Cache-Control": "private, no-cache"},
+    )
+
+
+@app.get("/api/jobs/{job_id}/mesh-smart")
+def mesh_smart(job_id: str):
+    """Smart Mesh: clean low-poly quad retopology with baked PBR maps."""
+    row = store.get(job_id)
+    if row is None:
+        raise HTTPException(404, "Job not found")
+    if row["status"] != "completed":
+        raise HTTPException(404, "Smart mesh is not available")
+    if row.get("remote_workspace"):
+        direct = direct_asset_url(job_id, "smart.glb")
+        if direct:
+            return RedirectResponse(direct, status_code=302)
+    path = ROOT / "outputs" / job_id / "smart.glb"
+    if path.is_file():
+        return FileResponse(
+            path,
+            media_type="model/gltf-binary",
+            filename=f"{job_id}-smart.glb",
+            headers={"Cache-Control": "private, no-cache"},
+        )
+    raise HTTPException(404, "Smart mesh is not available")
+
+
 @app.get("/api/jobs/{job_id}/mesh.png")
 def mesh_texture(job_id: str):
     row = store.get(job_id)
-    path = ROOT / "outputs" / job_id / "mesh.png"
-    if row is None or row["status"] != "completed" or not path.is_file():
+    if row is None or row["status"] != "completed":
         raise HTTPException(404, "Texture is not available")
-    return FileResponse(path, media_type="image/png")
+    if row.get("remote_workspace"):
+        direct = direct_asset_url(job_id, "thumb.png")
+        if direct:
+            return RedirectResponse(direct, status_code=302)
+    for name in ("thumb.png", "mesh.png"):
+        path = ROOT / "outputs" / job_id / name
+        if path.is_file():
+            return FileResponse(path, media_type="image/png")
+    raise HTTPException(404, "Texture is not available")
 
 
 @app.get("/api/health")
@@ -465,56 +669,6 @@ def _agent_messages(body: AgentIn):
     return messages
 
 
-def _mock_plan(body: AgentIn):
-    """SF_LLM_MOCK=1 — deterministic plan for smoke tests, no LLM needed."""
-    prompt = body.prompt or ""
-    has_scene = isinstance(body.scene, dict) and body.scene.get("scene")
-    if has_scene and any(k in prompt for k in ("移", "删", "去掉", "挪")):
-        return {
-            "ok": True, "source": "mock",
-            "ops": [{"op": "object_move", "id": "b1", "x": 6, "z": -4}],
-            "reply": "[mock] 已把 b1 移到 (6, -4)",
-        }
-    layout = {
-        "label": "湖畔暮色(mock)",
-        "style": "pastoral",
-        "terrain": {"size": 42, "hills": 0.4, "roughness": 0.35},
-        "groundColor": "#e8d9b5",
-        "timeOfDay": "dusk",
-        "fog": 0.3,
-        "buildings": [
-            {"kind": "cottage", "x": -3, "z": -5, "rot": 0.3, "scale": 1.2},
-            {"kind": "cottage", "x": 4, "z": -4, "rot": -0.4, "scale": 0.9},
-            {"kind": "cottage", "x": 0.5, "z": -9, "rot": 0.1, "scale": 1},
-        ],
-        "water": [{"x": 0, "z": 4, "w": 10, "d": 7}],
-        "groves": [
-            {"kind": "bamboo", "cx": -10, "cz": -2, "radius": 3.5, "count": 12},
-            {"kind": "round", "cx": 9, "cz": 5, "radius": 4, "count": 10},
-        ],
-        "trees": [{"kind": "round", "x": -7, "z": 6, "scale": 1.2}],
-        "paths": [{"x": 0, "z": -2, "w": 1.6, "d": 10}],
-        "props": [
-            {"kind": "lantern", "x": -1.8, "z": -1.5},
-            {"kind": "lantern", "x": 1.8, "z": -1.5},
-            {"kind": "rock", "x": 6, "z": 1},
-        ],
-        "camera": {
-            "shots": [
-                {"pos": [14, 6, 12], "look": [0, 1.2, -3], "dur": 6},
-                {"pos": [0, 7, 16], "look": [0, 1.2, -3], "dur": 6},
-                {"pos": [-14, 6, 12], "look": [0, 1.2, -3], "dur": 6},
-            ],
-            "loop": True,
-        },
-    }
-    return {
-        "ok": True, "source": "mock",
-        "ops": [{"op": "layout_set", "layout": layout}],
-        "reply": "[mock] 已生成测试场景:湖畔三屋 + 竹林 + 黄昏薄雾",
-    }
-
-
 RIVER_RE = re.compile(r"河|溪|stream|river", re.IGNORECASE)
 
 
@@ -563,12 +717,9 @@ def _sanitize_plan(plan, source: str, prompt: str = ""):
 
 @app.post("/api/agent")
 def agent(body: AgentIn):
-    """Prompt → scene operations. Priority: SF_LLM_MOCK=1 (deterministic test
-    mode) > self-hosted Qwen over SSH > ok:false — the client falls back to its
+    """Prompt → scene operations. Tries the self-hosted Qwen agent over SSH and
+    returns ok:false when it is unreachable — the client then falls back to its
     local rule parser, never blocks. No third-party API is called."""
-    if os.environ.get("SF_LLM_MOCK") == "1":
-        return _mock_plan(body)
-
     # self-hosted Qwen scene agent reached over SSH (remote LLM
     # listens on localhost only) — same pattern as model_client.py
     try:
@@ -647,7 +798,12 @@ def delete_scene(scene_id: str):
 
 
 @app.post("/api/jobs", status_code=202)
-def submit(file: Annotated[UploadFile, File()]):
+def submit(
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    x_sf_client: str | None = Header(default=None, alias="X-SF-Client"),
+):
+    _require_signin(request)
     raw = file.file.read(25 * 1024**2 + 1)
     if len(raw) > 25 * 1024**2:
         raise HTTPException(413, "Maximum upload is 25 MiB")
@@ -671,15 +827,23 @@ def submit(file: Annotated[UploadFile, File()]):
         tmp.write(content)
         temporary = Path(tmp.name)
     temporary.replace(path)
-    return store.submit(f"triposr-v1:{digest}")
+    client_id = _client_id(request, x_sf_client)
+    _charge_job(client_id, "triposr-v1", digest)
+    return store.submit(f"triposr-v1:{digest}", client_id)
 
 
 @app.post("/api/reconstruction-jobs", status_code=202)
-def submit_reconstruction(files: list[UploadFile] = File(...)):
-    return archive_reconstruction(files)
+def submit_reconstruction(
+    request: Request,
+    files: list[UploadFile] = File(...),
+    x_sf_client: str | None = Header(default=None, alias="X-SF-Client"),
+):
+    _require_signin(request)
+    return archive_reconstruction(files, client_id=_client_id(request, x_sf_client))
 
 
-def archive_reconstruction(files: list[UploadFile], *, preserve_png: bool = False):
+def archive_reconstruction(files: list[UploadFile], *, preserve_png: bool = False,
+                           client_id: str | None = None):
     if not 3 <= len(files) <= 150:
         raise HTTPException(422, "Multi-view reconstruction requires 3 to 150 images")
     archive = io.BytesIO()
@@ -725,7 +889,9 @@ def archive_reconstruction(files: list[UploadFile], *, preserve_png: bool = Fals
         tmp.write(payload)
         temporary = Path(tmp.name)
     temporary.replace(path)
-    return store.submit(f"mvs-v1:{digest}")
+    if client_id:
+        _charge_job(client_id, "mvs-v1", digest)
+    return store.submit(f"mvs-v1:{digest}", client_id)
 
 
 class GeneratedViewsRequest(BaseModel):
@@ -817,14 +983,19 @@ def get_generated_view(batch: UUID, angle: str):
 
 
 @app.post("/api/generated-views/{batch}/reconstruct", status_code=202)
-def reconstruct_generated_views(batch: UUID):
+def reconstruct_generated_views(
+    batch: UUID,
+    request: Request,
+    x_sf_client: str | None = Header(default=None, alias="X-SF-Client"),
+):
     from contextlib import ExitStack
 
     paths = [generated_view_path(batch, angle) for angle, _ in ANGLES]
     with ExitStack() as stack:
         files = [UploadFile(file=stack.enter_context(path.open("rb")), filename=path.name)
                  for path in paths]
-        return archive_reconstruction(files, preserve_png=True)
+        return archive_reconstruction(files, preserve_png=True,
+                                      client_id=_client_id(request, x_sf_client))
 
 
 @app.get("/api/jobs/{job_id}")
@@ -832,15 +1003,72 @@ def status(job_id: str):
     row = store.get(job_id)
     if row is None:
         raise HTTPException(404, "Job not found")
-    return row
+    return public_job(row)
+
+
+@app.get("/api/jobs/{job_id}/log")
+def job_log(job_id: str, tail: int = 400, download: bool = False):
+    """Remote execution log. The runner refreshes this file on every poll."""
+    row = store.get(job_id)
+    if row is None:
+        raise HTTPException(404, "Job not found")
+    path = ROOT / "outputs" / job_id / "inference.log"
+    if download and path.is_file():
+        return FileResponse(
+            path,
+            media_type="text/plain; charset=utf-8",
+            filename=f"job-{job_id}.log",
+        )
+    if not path.is_file():
+        return {"job": job_id, "status": row["status"], "text": "", "lines": 0, "bytes": 0}
+    text = path.read_text(encoding="utf-8", errors="replace")
+    all_lines = text.splitlines()
+    count = max(1, min(tail, 5000))
+    shown = all_lines[-count:]
+    return {
+        "job": job_id,
+        "status": row["status"],
+        "text": "\n".join(shown),
+        "lines": len(shown),
+        "bytes": len(text.encode("utf-8")),
+        "truncated": len(shown) < len(all_lines),
+        "updated": row["updated"],
+    }
 
 
 @app.post("/api/jobs/{job_id}/cancel")
 def cancel(job_id: str):
-    status(job_id)
+    row = store.get(job_id)
+    if row is None:
+        raise HTTPException(404, "Job not found")
     if not store.cancel_queued(job_id):
         raise HTTPException(409, "Only queued jobs can currently be canceled")
+    client = row.get("client_id")
+    if client:
+        kind, payload = row["request_key"].split(":", 1)
+        digest = payload.split(":rebuild:", 1)[0].split(":", 1)[0]
+        if not store.completed_input(kind, digest):
+            billing.release(payments.build_ref(client, kind, digest))
     return {"status": "canceled"}
+
+
+@app.post("/api/jobs/{job_id}/rig", status_code=202)
+def rig(job_id: str, request: Request,
+        x_sf_client: str | None = Header(default=None, alias="X-SF-Client")):
+    """Auto-rig a finished model with UniRig and attach preset animations."""
+    _require_signin(request)
+    client_id = _client_id(request, x_sf_client)
+    source = store.get(job_id)
+    if source is None:
+        raise HTTPException(404, "Job not found")
+    kind = source["request_key"].split(":", 1)[0]
+    if kind not in ("pixal-v1", "pixal-mv-v1", "pixal-auto-v1", "mvs-v1", "triposr-v1"):
+        raise HTTPException(409, "该任务类型不支持自动绑定骨骼。")
+    if source["status"] != "completed":
+        raise HTTPException(409, "模型生成完成后才能自动绑定骨骼。")
+    _charge_job(client_id, "rig-v1", job_id)
+    started = time.time()
+    return _reused_marker(store.submit(f"rig-v1:{job_id}", client_id), started)
 
 
 @app.post("/api/jobs/{job_id}/rebuild", status_code=202)
@@ -855,6 +1083,8 @@ def rebuild(job_id: str):
         raise HTTPException(409, "Job input cannot be rebuilt") from None
     if kind == "mvs-v1":
         input_path = ROOT / "reconstruction-inputs" / f"{digest}.zip"
+    elif kind in ("pixal-v1", "pixal-mv-v1", "pixal-auto-v1"):
+        input_path = ROOT / "inputs" / f"{digest}.png"
     elif kind == "triposr-v1":
         raise HTTPException(
             409,
@@ -868,3 +1098,152 @@ def rebuild(job_id: str):
         return store.rebuild(job_id)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from None
+
+def _sniff_image(raw: bytes) -> str:
+    """Name the container from its magic bytes so upload errors are diagnosable."""
+    if raw[:2] == b"\xff\x0a" or raw[:12] == b"\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a":
+        return "JPEG XL"
+    if raw[:3] == b"\xff\xd8\xff":
+        return "JPEG"
+    if raw[:8] == b"\x89PNG\r\n\x1a\n":
+        return "PNG"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "WEBP"
+    if raw[4:8] == b"ftyp":
+        brand = raw[8:12]
+        if brand in (b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1"):
+            return "HEIC"
+        if brand in (b"avif", b"avis"):
+            return "AVIF"
+    if raw[:4] in (b"II*\x00", b"MM\x00*"):
+        return "TIFF"
+    if raw[:6] in (b"GIF87a", b"GIF89a"):
+        return "GIF"
+    return "UNKNOWN"
+
+
+def _prepare_pixal_input(file: UploadFile) -> tuple[str, tuple[int, int]]:
+    """Validate, normalise and content-address an uploaded Pixal3D input."""
+    raw = file.file.read(25 * 1024**2 + 1)
+    if len(raw) > 25 * 1024**2:
+        raise HTTPException(413, "Maximum upload is 25 MiB")
+    try:
+        with Image.open(io.BytesIO(raw)) as image:
+            image = ImageOps.exif_transpose(image).convert("RGB")
+            width, height = image.size
+            if min(width, height) < 256:
+                raise HTTPException(
+                    422, "图片太小：每边至少 256px，请换一张更清晰的照片。"
+                )
+            # Phone photos are routinely 48MP; Pixal3D downsizes internally, so
+            # scale here instead of rejecting the upload.
+            if width * height > 24_000_000:
+                ratio = (24_000_000 / (width * height)) ** 0.5
+                width = max(256, round(width * ratio))
+                height = max(256, round(height * ratio))
+                image = image.resize((width, height), Image.LANCZOS)
+            buf = io.BytesIO()
+            image.save(buf, "PNG")
+    except Image.DecompressionBombError:
+        raise HTTPException(422, "图片像素过大，请先缩小到 2 亿像素以内再上传。") from None
+    except (OSError, ValueError) as exc:
+        kind = _sniff_image(raw)
+        logging.getLogger("uvicorn.error").warning(
+            "pixal upload rejected: name=%r bytes=%d kind=%s head=%s err=%r",
+            file.filename, len(raw), kind, raw[:16].hex(), exc,
+        )
+        raise HTTPException(
+            422,
+            f"无法识别这张图片（检测到 {kind}）：请上传 JPG / PNG / WebP / HEIC / AVIF / JPEG XL。",
+        ) from None
+    content = buf.getvalue()
+    digest = hashlib.sha256(content).hexdigest()
+    inputs = ROOT / "inputs"
+    inputs.mkdir(exist_ok=True)
+    target = inputs / f"{digest}.png"
+    if not target.is_file():
+        with tempfile.NamedTemporaryFile(dir=inputs, delete=False) as tmp:
+            tmp.write(content)
+            temporary = Path(tmp.name)
+        temporary.replace(target)
+    return digest, (width, height)
+
+
+@app.post("/api/pixal-jobs", status_code=202)
+def submit_pixal(
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    quality: Annotated[str, Form()] = "standard",
+    x_sf_client: str | None = Header(default=None, alias="X-SF-Client"),
+):
+    """Single image -> ComfyUI Pixal3D, with a quality budget on the GPU host."""
+
+    _require_signin(request)
+    quality = quality if quality in {"fast", "standard", "high"} else "standard"
+    digest, _ = _prepare_pixal_input(file)
+    client_id = _client_id(request, x_sf_client)
+    _charge_job(client_id, "pixal-v1", digest)
+    started = time.time()
+    return _reused_marker(store.submit(f"pixal-v1:{digest}:{quality}", client_id), started)
+
+
+@app.post("/api/pixal-mv-jobs", status_code=202)
+def submit_pixal_multiview(
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    quality: Annotated[str, Form()] = "standard",
+    x_sf_client: str | None = Header(default=None, alias="X-SF-Client"),
+):
+    """1×4 turnaround sheet -> Pixal3D multiview model.
+
+    The multiview graph slices the sheet into four equal columns, so the sheet
+    must be four views side by side (about 2.4:1 landscape).
+    """
+
+    _require_signin(request)
+    quality = quality if quality in {"fast", "standard", "high"} else "standard"
+    digest, (width, height) = _prepare_pixal_input(file)
+    if width < height * 1.8:
+        raise HTTPException(
+            422,
+            "多视图需要 1×4 的转面图：四张同一物体的视图横向等宽排成一张，宽度约为高度的 2.4 倍。",
+        )
+    client_id = _client_id(request, x_sf_client)
+    _charge_job(client_id, "pixal-mv-v1", digest)
+    started = time.time()
+    return _reused_marker(store.submit(f"pixal-mv-v1:{digest}:{quality}", client_id), started)
+
+
+@app.post("/api/pixal-auto-jobs", status_code=202)
+def submit_pixal_auto(
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    quality: Annotated[str, Form()] = "standard",
+    x_sf_client: str | None = Header(default=None, alias="X-SF-Client"),
+):
+    """One photo -> SEVA turnaround sheet -> Pixal3D multiview, in one job."""
+
+    _require_signin(request)
+    quality = quality if quality in {"fast", "standard", "high"} else "standard"
+    digest, _ = _prepare_pixal_input(file)
+    client_id = _client_id(request, x_sf_client)
+    _charge_job(client_id, "pixal-auto-v1", digest)
+    started = time.time()
+    return _reused_marker(store.submit(f"pixal-auto-v1:{digest}:{quality}", client_id), started)
+
+
+@app.post("/api/seva-jobs", status_code=202)
+def submit_seva_job(
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    quality: Annotated[str, Form()] = "standard",
+    x_sf_client: str | None = Header(default=None, alias="X-SF-Client"),
+):
+    """Backward-compatible single-image endpoint used by the existing UI.
+
+    The MultiView page has always posted one photo here; it now runs the
+    ComfyUI Pixal3D pipeline instead of the retired SEVA service.
+    """
+
+    return submit_pixal(request=request, file=file, quality=quality,
+                        x_sf_client=x_sf_client)

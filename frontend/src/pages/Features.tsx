@@ -79,8 +79,9 @@ const SPECS = [
 export default function Features() {
   const { t } = useI18n();
   return (
-    <div className="min-h-screen bg-charcoal text-slate-200">
+    <div className="min-h-screen page-bg text-slate-200">
       <Nav />
+      <main id="main">
       <div className="pt-24 pb-8 max-w-6xl mx-auto px-6">
         <p className="text-accent font-mono text-sm mb-3">FEATURES</p>
         <h1 className="text-4xl md:text-5xl font-black tracking-tight">
@@ -99,7 +100,7 @@ export default function Features() {
             </div>
             <div>
               <h2 className="text-2xl font-bold">{t(s.head)}</h2>
-              <div className="text-slate-500 text-sm">{t(s.sub)}</div>
+              <div className="text-slate-400 text-sm">{t(s.sub)}</div>
             </div>
           </div>
           <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -138,7 +139,7 @@ export default function Features() {
           </div>
           <div>
             <h2 className="text-2xl font-bold">{t("导出与集成")}</h2>
-            <div className="text-slate-500 text-sm">{t("交付格式与集成方式")}</div>
+            <div className="text-slate-400 text-sm">{t("交付格式与集成方式")}</div>
           </div>
         </div>
         <div className="glass rounded-xl divide-y divide-white/5">
@@ -146,13 +147,13 @@ export default function Features() {
             <div key={t(e.name)} className="flex items-center justify-between px-6 py-4">
               <div>
                 <div className="font-semibold text-sm">{t(e.name)}</div>
-                <div className="text-slate-500 text-xs mt-0.5">{t(e.note)}</div>
+                <div className="text-slate-400 text-xs mt-0.5">{t(e.note)}</div>
               </div>
               <span
                 className={`text-xs px-2.5 py-1 rounded-full ${
                   e.tag === "已支持"
                     ? "bg-emerald-400/10 text-emerald-300"
-                    : "bg-white/5 text-slate-500"
+                    : "bg-white/5 text-slate-400"
                 }`}
               >
                 {t(e.tag)}
@@ -175,7 +176,7 @@ export default function Features() {
         <div className="glass rounded-xl divide-y divide-white/5">
           {SPECS.map(([k, v]) => (
             <div key={t(k)} className="grid grid-cols-3 md:grid-cols-6 px-6 py-3.5 text-sm">
-              <div className="text-slate-500">{t(k)}</div>
+              <div className="text-slate-400">{t(k)}</div>
               <div className="col-span-2 md:col-span-5 text-slate-300 font-mono text-xs">{t(v)}</div>
             </div>
           ))}
@@ -195,6 +196,8 @@ export default function Features() {
           </Link>
         </div>
       </section>
+
+      </main>
 
       <Footer />
     </div>

@@ -12,7 +12,7 @@ import * as THREE from "three";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { api, type Job, type SceneRecord, parseProgress, parseResult } from "../api";
+import { api, clientId, type Job, type SceneRecord, parseProgress, parseResult } from "../api";
 import { useI18n } from "../i18n";
 import ModelBoundary from "./ModelBoundary";
 import { Boxes, PackageCheck } from "lucide-react";
@@ -1413,7 +1413,11 @@ export default function Studio() {
     const fd = new FormData();
     fd.append("file", file);
     try {
-      const r = await fetch("/api/jobs", { method: "POST", body: fd });
+      const r = await fetch("/api/jobs", {
+        method: "POST",
+        body: fd,
+        headers: { "X-SF-Client": clientId() },
+      });
       const d = await r.json();
       if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : `HTTP ${r.status}`);
       toast(`${t("参考图已提交重建")} · ${d.id.slice(0, 12)}`);
@@ -1778,11 +1782,12 @@ export default function Studio() {
   }
 
   return (
-    <div className="h-screen bg-charcoal text-slate-200 overflow-hidden relative">
+    <div className="h-screen page-bg text-slate-200 overflow-hidden relative">
+      <h1 className="sr-only">3D 工作台｜在线查看、编辑与导出 GLB – Scoil3</h1>
       {/* top bar */}
       <div className="fixed top-3 left-1/2 -translate-x-1/2 z-30 glass flex items-center gap-2 px-2.5 py-2">
         <a
-          href="/#/"
+          href="/"
           className="flex items-center gap-2 font-bold px-2 text-[13px] hover:opacity-80 transition-opacity"
           title="返回首页"
         >
@@ -2390,7 +2395,7 @@ export default function Studio() {
             <textarea
               readOnly
               className="w-full h-28 bg-white/5 border border-white/10 rounded-lg p-3 text-xs font-mono text-slate-300 focus:outline-none"
-              value={`<iframe src="${location.origin}/#/embed/${
+              value={`<iframe src="${location.origin}/embed/${
                 selectedPlacement?.jobId ?? ""
               }" width="100%" height="600" frameborder="0" allow="fullscreen"></iframe>`}
             />

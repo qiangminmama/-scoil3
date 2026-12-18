@@ -1,15 +1,15 @@
 import { Suspense, useEffect, useRef, useState } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { Canvas } from "@react-three/fiber";
 import { OrbitControls, useGLTF, useProgress } from "@react-three/drei";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { Link, useParams } from "react-router-dom";
-import { AlertTriangle, ArrowLeft, Download, ExternalLink, Pause, Play } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Download, ExternalLink } from "lucide-react";
 import { api, parseProgress, parseResult, type Job } from "../api";
 import { Brand } from "../components/Nav";
 import { Badge } from "../components/ui";
 
-function Model({ url, spin }: { url: string; spin: boolean }) {
+function Model({ url }: { url: string }) {
   const gltf = useGLTF(url);
   const ref = useRef<THREE.Group>(null);
   useEffect(() => {
@@ -22,9 +22,6 @@ function Model({ url, spin }: { url: string; spin: boolean }) {
     g.scale.setScalar(scale);
     g.position.copy(c).multiplyScalar(-scale);
   }, [gltf]);
-  useFrame((_, d) => {
-    if (spin && ref.current) ref.current.rotation.y += d * 0.3;
-  });
   return (
     <group ref={ref}>
       <primitive object={gltf.scene} />
@@ -50,7 +47,6 @@ function LoadingVeil() {
 
 export default function EmbedView() {
   const { jobId } = useParams();
-  const [spin, setSpin] = useState(true);
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState("");
 
@@ -77,7 +73,7 @@ export default function EmbedView() {
 
   if (error || (job && !ready)) {
     return (
-      <div className="grid min-h-screen place-items-center bg-charcoal px-6 text-slate-200">
+      <div className="grid min-h-screen place-items-center page-bg px-6 text-slate-200">
         <div className="max-w-md text-center">
           <AlertTriangle size={28} className="mx-auto mb-4 text-amber-300" />
           <h1 className="text-xl font-bold">
@@ -102,7 +98,7 @@ export default function EmbedView() {
   }
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-charcoal">
+    <div className="relative h-screen w-screen overflow-hidden page-bg">
       {ready ? (
         <>
           <Canvas
@@ -118,7 +114,7 @@ export default function EmbedView() {
             <ambientLight intensity={0.5} />
             <directionalLight position={[5, 8, 4]} intensity={1.6} />
             <Suspense fallback={null}>
-              <Model url={api.meshUrl(jobId ?? "", true)} spin={spin} />
+              <Model url={api.meshUrl(jobId ?? "", true)} />
             </Suspense>
             <OrbitControls makeDefault enableDamping autoRotate={false} />
           </Canvas>
@@ -140,10 +136,6 @@ export default function EmbedView() {
           <Badge tone={result?.qualityStatus === "needs_review" ? "amber" : "emerald"}>
             {result?.qualityStatus ?? "3D 预览"}
           </Badge>
-          <button type="button" onClick={() => setSpin((v) => !v)} className="btn-ghost !px-3 !py-1.5 text-xs">
-            {spin ? <Pause size={13} /> : <Play size={13} />}
-            {spin ? "暂停自转" : "开始自转"}
-          </button>
           <a href={api.meshUrl(jobId ?? "")} download className="btn-ghost !px-3 !py-1.5 text-xs">
             <Download size={13} /> GLB
           </a>

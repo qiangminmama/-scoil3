@@ -32,6 +32,7 @@ const COLS: { head: string; links: { label: string; to?: string; href?: string }
     head: "关于",
     links: [
       { label: "定价", to: "/pricing" },
+      { label: "常见问题", to: "/faq" },
       { label: "关于 Scoil3", to: "/quickstart#about" },
     ],
   },
@@ -47,11 +48,11 @@ export default function Footer() {
             <span className="w-5 h-5 rounded-md accent-gradient inline-block" />
             Scoil3
           </div>
-          <p className="text-slate-500 text-sm leading-relaxed max-w-xs">
-            {t("照片到 3D 资产的重建管线。多视角实拍进,V100 GPU 出,全程可查、可验、可复现。")}
+          <p className="text-slate-400 text-sm leading-relaxed max-w-xs">
+            {t("Scoil3 三维工坊：照片生成 3D 模型 — Pixal3D 单图重建、PBR 贴图与重投影、自动绑定动画、GLB 导出。")}
           </p>
-          <div className="mt-4 font-mono text-xs text-slate-600">
-            COLMAP · OpenMVS · React · R3F · FastAPI
+          <div className="mt-4 font-mono text-xs text-slate-400">
+            Pixal3D · ComfyUI · UniRig · three.js · React · FastAPI
           </div>
         </div>
         {COLS.map((col) => (
@@ -61,7 +62,7 @@ export default function Footer() {
               {col.links.map((l) => (
                 <li key={t(l.label)}>
                   {l.to ? (
-                    <Link to={l.to} className="text-slate-500 hover:text-slate-300 transition-colors">
+                    <Link to={l.to} className="text-slate-400 hover:text-slate-200 transition-colors">
                       {t(l.label)}
                     </Link>
                   ) : l.href ? (
@@ -69,12 +70,12 @@ export default function Footer() {
                       href={l.href}
                       target="_blank"
                       rel="noreferrer"
-                      className="text-slate-500 hover:text-slate-300 transition-colors"
+                      className="text-slate-400 hover:text-slate-200 transition-colors"
                     >
                       {t(l.label)} ↗
                     </a>
                   ) : (
-                    <span className="text-slate-600">{t(l.label)}</span>
+                    <span className="text-slate-400">{t(l.label)}</span>
                   )}
                 </li>
               ))}
@@ -82,7 +83,7 @@ export default function Footer() {
           </div>
         ))}
       </div>
-      <div className="max-w-6xl mx-auto px-6 mt-10 pt-6 border-t border-white/5 text-xs text-slate-600 flex justify-between">
+      <div className="max-w-6xl mx-auto px-6 mt-10 pt-6 border-t border-white/5 text-xs text-slate-400 flex justify-between">
         <span>{t("© 2026 Scoil3")}</span>
         <span>{t("主区域 US West (Phoenix)")}</span>
       </div>

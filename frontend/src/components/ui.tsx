@@ -50,9 +50,9 @@ export function PanelHead({
 }) {
   return (
     <header className="panel-head">
-      {icon && <span className="text-slate-500">{icon}</span>}
+      {icon && <span className="text-slate-400">{icon}</span>}
       <h2 className="text-sm font-medium text-slate-200">{title}</h2>
-      {aside && <div className="ml-auto flex flex-wrap items-center gap-3 text-xs text-slate-500">{aside}</div>}
+      {aside && <div className="ml-auto flex flex-wrap items-center gap-3 text-xs text-slate-400">{aside}</div>}
     </header>
   );
 }
@@ -68,9 +68,9 @@ export function Stat({
 }) {
   return (
     <div className="rounded-xl border border-white/[.06] bg-black/20 px-4 py-3">
-      <div className="text-[11px] uppercase tracking-wider text-slate-500">{label}</div>
+      <div className="text-[11px] uppercase tracking-wider text-slate-400">{label}</div>
       <div className="mt-1 text-lg font-semibold num text-slate-100">{value}</div>
-      {hint && <div className="mt-0.5 text-[11px] text-slate-600">{hint}</div>}
+      {hint && <div className="mt-0.5 text-[11px] text-slate-400">{hint}</div>}
     </div>
   );
 }
@@ -99,7 +99,7 @@ export function Progress({
 
 export function Empty({ children }: { children: ReactNode }) {
   return (
-    <div className="grid place-items-center rounded-2xl border border-dashed border-white/10 px-6 py-14 text-center text-sm text-slate-500">
+    <div className="grid place-items-center rounded-2xl border border-dashed border-white/10 px-6 py-14 text-center text-sm text-slate-400">
       {children}
     </div>
   );

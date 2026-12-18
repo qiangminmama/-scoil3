@@ -1,6 +1,15 @@
 User-agent: *
 Allow: /
 Disallow: /api/
-Disallow: /studio
+Disallow: /admin
+Disallow: /signup
+Disallow: /forgot
+Disallow: /reset
+Disallow: /verify
+Disallow: /pay/
+Disallow: /kits/
+Disallow: /studio-classic
+Disallow: /classic
+Disallow: /industrial
 
-Sitemap: https://scoil3.com/sitemap.xml
+Sitemap: https://www.scoil2.com/sitemap.xml

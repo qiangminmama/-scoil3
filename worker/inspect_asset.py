@@ -48,7 +48,7 @@ def inspect(path):
         "embeddedTextures": sum("bufferView" in image for image in images),
         "bounds": scene.bounds.tolist() if geometries else None,
         "fileBytes": path.stat().st_size, "issues": issues,
-        "qualityStatus": "needs_review",
+        "qualityStatus": "inspected",
         "ueValidated": False,
         "limitations": ["Scale and orientation require calibration",
                         "Visual completeness requires source-image comparison",

@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
-import { ArrowUpRight, Menu, Wallet, X } from "lucide-react";
+import { ArrowUpRight, LogOut, Menu, UserRound, Wallet, X } from "lucide-react";
 import { useI18n } from "../i18n";
 import { useBilling } from "../billing";
+import { useAuth, authChanged } from "../auth";
+import { api } from "../api";
 
-const LINKS = [
+const LINKS: { to: string; label: string; soon?: boolean }[] = [
   { to: "/", label: "首页" },
-  { to: "/worlds", label: "3D 世界" },
+  { to: "/worlds", label: "3D 世界", soon: true },
   { to: "/features", label: "功能" },
   { to: "/jobs", label: "任务列表" },
   { to: "/gallery", label: "画廊" },
@@ -16,11 +18,23 @@ const LINKS = [
 
 export function Brand({ compact = false }: { compact?: boolean }) {
   return (
-    <div className="flex items-center gap-2.5 font-bold tracking-wide">
-      <span className="relative inline-block h-5 w-5 rounded-md accent-gradient">
-        <span className="absolute inset-[5px] rounded-[3px] bg-charcoal/80" />
+    <div
+      className={`flex items-center font-bold tracking-wide ${
+        compact ? "gap-2 text-[13px]" : "gap-2.5"
+      }`}
+    >
+      <span
+        className={`relative inline-block rounded-md accent-gradient ${
+          compact ? "h-4 w-4" : "h-5 w-5"
+        }`}
+      >
+        <span
+          className={`absolute rounded-[3px] bg-charcoal/80 ${
+            compact ? "inset-[4px]" : "inset-[5px]"
+          }`}
+        />
       </span>
-      <span className="text-slate-100">Scoil3</span>
+      <span className={`text-slate-100 ${compact ? "text-[13px]" : ""}`}>Scoil3</span>
     </div>
   );
 }
@@ -28,14 +42,24 @@ export function Brand({ compact = false }: { compact?: boolean }) {
 export default function Nav() {
   const { lang, setLang, t } = useI18n();
   const { me } = useBilling();
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const location = useLocation();
 
   // A route change should always close the mobile sheet.
   useEffect(() => setOpen(false), [location.pathname]);
 
+  async function signOut() {
+    try {
+      await api.logout();
+    } finally {
+      authChanged();
+    }
+  }
+
   return (
-    <nav className="fixed inset-x-0 top-0 z-40 border-b border-white/[.06] bg-charcoal/80 backdrop-blur-xl">
+    <>
+      <nav className="glass-nav fixed inset-x-0 top-0 z-40" aria-label="主导航">
       <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-5 md:px-6">
         <Link to="/" aria-label="Scoil3 首页">
           <Brand />
@@ -54,6 +78,11 @@ export default function Nav() {
               }
             >
               {t(l.label)}
+              {l.soon && (
+                <span className="ml-1 rounded bg-amber-400/15 px-1 py-0.5 text-[10px] text-amber-300">
+                  待开放
+                </span>
+              )}
             </NavLink>
           ))}
         </div>
@@ -80,6 +109,33 @@ export default function Nav() {
               <span className="hidden sm:inline">次</span>
             </Link>
           )}
+          {user ? (
+            <div className="flex items-center gap-1.5">
+              <span
+                className="inline-flex max-w-[96px] items-center gap-1 truncate rounded-lg border border-white/10 px-2 py-1 text-[11px] text-slate-300 md:max-w-[140px]"
+                title={user.email ?? user.name ?? ""}
+              >
+                <UserRound size={12} className="shrink-0" />
+                <span className="truncate">{user.name ?? user.email ?? "已登录"}</span>
+              </span>
+              <button
+                type="button"
+                onClick={signOut}
+                title="退出登录"
+                aria-label="退出登录"
+                className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/5 hover:text-slate-200"
+              >
+                <LogOut size={14} />
+              </button>
+            </div>
+          ) : (
+            <Link
+              to="/signup"
+              className="whitespace-nowrap rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 transition-colors hover:border-white/30 hover:text-white"
+            >
+              登录 / 注册
+            </Link>
+          )}
           <button
             className="rounded-lg border border-white/10 px-2.5 py-1 font-mono text-[11px] text-slate-400 transition-colors hover:border-white/30 hover:text-slate-200"
             onClick={() => setLang(lang === "zh" ? "en" : "zh")}
@@ -92,7 +148,7 @@ export default function Nav() {
             to="/generate"
             className="hidden items-center gap-1 rounded-lg accent-gradient px-4 py-1.5 text-sm font-semibold text-white transition hover:brightness-110 sm:inline-flex"
           >
-            {t("提示词建场")} <ArrowUpRight size={14} />
+            {t("生成 3D 模型")} <ArrowUpRight size={14} />
           </Link>
           <button
             type="button"
@@ -107,7 +163,7 @@ export default function Nav() {
       </div>
 
       {open && (
-        <div className="border-t border-white/[.06] bg-charcoal/95 px-5 py-4 backdrop-blur-xl lg:hidden">
+        <div className="border-t border-white/[.06] bg-[rgba(9,13,23,.92)] px-5 py-4 backdrop-blur-2xl lg:hidden">
           <div className="grid gap-1">
             {LINKS.map((l) => (
               <NavLink
@@ -121,6 +177,11 @@ export default function Nav() {
                 }
               >
                 {t(l.label)}
+                {l.soon && (
+                  <span className="ml-1 rounded bg-amber-400/15 px-1 py-0.5 text-[10px] text-amber-300">
+                    待开放
+                  </span>
+                )}
               </NavLink>
             ))}
             <NavLink
@@ -134,10 +195,28 @@ export default function Nav() {
             to="/generate"
             className="mt-3 flex items-center justify-center gap-1.5 rounded-xl accent-gradient px-4 py-2.5 text-sm font-semibold text-white"
           >
-            {t("提示词建场")} <ArrowUpRight size={15} />
+            {t("生成 3D 模型")} <ArrowUpRight size={15} />
           </Link>
+          <div className="mt-3 border-t border-white/[.06] pt-3">
+            {user ? (
+              <div className="flex items-center justify-between text-sm text-slate-300">
+                <span className="truncate">{user.name ?? user.email}</span>
+                <button type="button" onClick={signOut} className="text-slate-400 hover:text-slate-200">
+                  退出登录
+                </button>
+              </div>
+            ) : (
+              <Link
+                to="/signup"
+                className="block w-full rounded-xl border border-white/10 px-4 py-2.5 text-center text-sm text-slate-200 hover:bg-white/5"
+              >
+                登录 / 注册
+              </Link>
+            )}
+          </div>
         </div>
       )}
     </nav>
+    </>
   );
 }

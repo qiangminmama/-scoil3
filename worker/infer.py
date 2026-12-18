@@ -11,14 +11,17 @@ parser.add_argument("--workspace", type=Path, required=True)
 args = parser.parse_args()
 workspace = args.workspace.resolve()
 start = time.time()
+(workspace / "output" / "0").mkdir(parents=True, exist_ok=True)
 try:
     with (workspace / "inference.log").open("w") as log:
         subprocess.run(
             ["/root/miniforge3/envs/triposr/bin/python", "run.py",
              str(workspace / "input.png"), "--output-dir", str(workspace / "output"),
-             "--model-save-format", "obj", "--mc-resolution", "256"],
+             "--model-save-format", "obj", "--mc-resolution", "256",
+             "--pretrained-model-name-or-path", "/opt/wm-data/triposr/weights",
+             "--no-remove-bg"],
             cwd="/root/triposr", stdout=log, stderr=subprocess.STDOUT, check=True,
-            timeout=1800,
+            timeout=1800, env={**__import__("os").environ, "HF_ENDPOINT": "https://hf-mirror.com"},
         )
     obj = workspace / "output/0/mesh.obj"
     mesh = workspace / "output/0/mesh.glb"

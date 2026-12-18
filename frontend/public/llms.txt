@@ -1,0 +1,19 @@
+# Scoil3 三维工坊 (Scoil3)
+URL: https://www.scoil2.com
+Language: zh-CN
+
+Scoil3 三维工坊：上传一张照片，由 Pixal3D 在 GPU 上生成带 4K/8K PBR 贴图的 3D 模型，支持自动绑定骨骼与动画，一键导出 GLB 用于 UE、Blender 与 three.js。
+
+## Key facts
+- Input: one photo (JPG/PNG/WebP/HEIC/AVIF/JPEG XL), >=256px per side; also accepts 1x4 turnaround sheets and WGS84 map data.
+- Output: GLB (glTF 2.0) with PBR textures (base color, metallic/roughness, normal, AO), usable in Unreal Engine, Blender, three.js.
+- Capabilities: Pixal3D single-image 3D generation, 8K texture baking/upscaling, photo reprojection, automatic rigging and preset animations.
+- Pricing: pay-per-generation credits (no subscription); failed generations automatically refund the credit; Alipay available.
+  - 体验包: 2.90 (3 credits) - 先做 3 个场景，验证效果
+  - 标准包: 9.90 (12 credits) - 最常买的一档，约 ¥0.82 / 次
+  - 工作室包: 29.90 (40 credits) - 批量交付，单价最低
+- Self-hosting: the Pixal3D inference, texture reprojection, job queue and frontend can run on your own GPU machine.
+
+Full structured FAQ: https://www.scoil2.com/llms-full.txt
+Website: https://www.scoil2.com/
+FAQ page: https://www.scoil2.com/faq

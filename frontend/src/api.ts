@@ -31,6 +31,7 @@ export interface JobResult {
   registered_views?: number;
   input_views?: number;
   faces?: number;
+  texture?: number;
   schemaVersion?: number;
   qualityTier?: string;
   qualityStatus?: string;
@@ -50,6 +51,37 @@ export interface JobResult {
   warnings?: string[];
   geometryReport?: GeometryReport;
   componentReport?: ComponentReport;
+  pixal?: PixalReport;
+  projection?: {
+    accepted?: boolean;
+    iou?: number;
+    mae_original?: number;
+    mae_projected?: number;
+    coverage?: number;
+    texture_size?: number[];
+  } | null;
+  smart?: {
+    inputFaces?: number;
+    faces?: number;
+    quads?: number;
+    triangles?: number;
+    textureSize?: number;
+    bytes?: number;
+    totalSeconds?: number;
+  } | null;
+}
+
+export interface PixalReport {
+  seconds?: number;
+  quality?: string;
+  texture?: number;
+  faces?: number;
+  bytes?: number;
+  previewBytes?: number;
+  lod1Bytes?: number;
+  smartBytes?: number;
+  promptId?: string;
+  source?: string;
 }
 
 export interface JobProgress {
@@ -57,6 +89,17 @@ export interface JobProgress {
   status?: string;
   elapsedSeconds?: number;
   message?: string;
+  /** Pixal3D/ComfyUI internals, rewritten by the GPU worker every few seconds. */
+  promptId?: string;
+  queuePosition?: number | null;
+  nodeId?: string;
+  nodeLabel?: string;
+  nodeIndex?: number;
+  nodeCount?: number;
+  step?: number;
+  steps?: number;
+  fraction?: number;
+  quality?: string;
   /** tail of the remote pipeline log, refreshed by the runner each poll */
   logTail?: string;
 }
@@ -89,8 +132,7 @@ export interface BillingPlan {
 
 export interface BillingInfo {
   enforce: boolean;
-  provider: "mock" | "alipay" | "stripe";
-  mock: boolean;
+  provider: "alipay" | "stripe" | "unconfigured";
   currency: string;
   trialCredits: number;
   plans: BillingPlan[];
@@ -118,7 +160,6 @@ export interface Order {
   created: number;
   expires_at: number;
   paid_at: number | null;
-  test: boolean;
 }
 
 export interface BillingMe {
@@ -131,6 +172,22 @@ export interface BillingMe {
   plans: BillingPlan[];
   ledger: LedgerEntry[];
   orders: Order[];
+}
+
+export interface AuthUser {
+  id: string;
+  email: string | null;
+  name: string | null;
+  avatar_url: string | null;
+  providers: string[];
+  email_verified?: boolean;
+}
+
+export interface AuthMe {
+  user: AuthUser | null;
+  github: boolean;
+  emailConfigured?: boolean;
+  requireEmailVerify?: boolean;
 }
 
 export interface SceneRecord {
@@ -215,7 +272,8 @@ function withClient(init: RequestInit = {}): RequestInit {
   return { ...init, headers };
 }
 
-function jfetch<T>(path: string, init?: RequestInit): Promise<T> {
+function jfetch<T>(path: string, init?: RequestInit, opts?: { client?: boolean }): Promise<T> {
+  if (opts && opts.client === false) return fetch(path, init).then(handle<T>);
   return fetch(path, withClient(init)).then(handle<T>);
 }
 
@@ -321,10 +379,31 @@ export const api = {
     form.append("file", file);
     return jfetch<Job>("/api/seva-jobs", { method: "POST", body: form });
   },
+  submitPixalJob: (file: File, quality: "fast" | "standard" | "high") => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("quality", quality);
+    return jfetch<Job>("/api/pixal-jobs", { method: "POST", body: form });
+  },
+  submitPixalMvJob: (file: File, quality: "fast" | "standard" | "high") => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("quality", quality);
+    return jfetch<Job>("/api/pixal-mv-jobs", { method: "POST", body: form });
+  },
+  submitPixalAutoJob: (file: File, quality: "fast" | "standard" | "high") => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("quality", quality);
+    return jfetch<Job>("/api/pixal-auto-jobs", { method: "POST", body: form });
+  },
   jobLog: (id: string, tail = 400) =>
     jfetch<JobLog>(`/api/jobs/${encodeURIComponent(id)}/log?tail=${tail}`),
   jobLogUrl: (id: string) => `/api/jobs/${encodeURIComponent(id)}/log?download=true`,
+  jobViews: (id: string) =>
+    jfetch<{ count: number; views: string[] }>(`/api/jobs/${encodeURIComponent(id)}/views`),
   meshUrl: (id: string, lod = false) => `/api/jobs/${id}/mesh${lod ? "?lod=1" : ""}`,
+  smartMeshUrl: (id: string) => `/api/jobs/${id}/mesh-smart`,
   /** Same mesh URL, but asking for the decimated preview used by viewers. */
   previewMeshUrl: (url: string) => `${url}${url.includes("?") ? "&" : "?"}lod=1`,
   setJobTags: (id: string, tags: string) =>
@@ -365,9 +444,83 @@ export const api = {
       body: JSON.stringify({ plan }),
     }),
   order: (id: string) => jfetch<Order>(`/api/orders/${encodeURIComponent(id)}`),
-  mockPay: (id: string) =>
-    jfetch<{ order: Order; credits: number }>(
-      `/api/orders/${encodeURIComponent(id)}/mock-pay`,
+  orderStatus: (id: string) =>
+    jfetch<{ id: string; status: string; plan: string; credits: number; amount_cents: number; currency: string }>(
+      `/api/orders/${encodeURIComponent(id)}/status`,
+      undefined,
+      { client: false },
+    ),
+  orderQuery: (id: string) =>
+    jfetch<{ order: Order; trade: Record<string, unknown> }>(
+      `/api/orders/${encodeURIComponent(id)}/query`,
       { method: "POST" },
     ),
+  // alipay.trade.page.pay returns an auto-submitting HTML form, never a URL.
+  alipayForm: async (id: string): Promise<string> => {
+    const response = await fetch(
+      `/api/orders/${encodeURIComponent(id)}/pay-form`,
+      withClient({ method: "POST" }),
+    );
+    if (!response.ok) {
+      let detail = `HTTP ${response.status}`;
+      try {
+        const body = await response.json();
+        if (body?.detail) detail = String(body.detail);
+      } catch {
+        /* the error body was not JSON */
+      }
+      throw new Error(detail);
+    }
+    return response.text();
+  },
+  rigJob: (id: string) =>
+    jfetch<Job>(`/api/jobs/${encodeURIComponent(id)}/rig`, { method: "POST" }),
+  closeOrder: (id: string) =>
+    jfetch<{ order: Order }>(`/api/orders/${encodeURIComponent(id)}/close`, {
+      method: "POST",
+    }),
+  refundOrder: (id: string) =>
+    jfetch<{ order: Order }>(`/api/orders/${encodeURIComponent(id)}/refund`, {
+      method: "POST",
+    }),
+  authMe: () => jfetch<AuthMe>("/api/auth/me"),
+  register: (email: string, password: string, name?: string) =>
+    jfetch<{ user: AuthUser; verificationSent?: boolean }>("/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password, name: name || null }),
+    }),
+  login: (email: string, password: string) =>
+    jfetch<{ user: AuthUser }>("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    }),
+  verifyEmail: (token: string) =>
+    jfetch<{ ok: boolean; user: AuthUser | null }>("/api/auth/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    }),
+  requestVerification: (email: string) =>
+    jfetch<{ ok: boolean; emailConfigured: boolean }>("/api/auth/verify-request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    }),
+  forgotPassword: (email: string) =>
+    jfetch<{ ok: boolean; emailConfigured: boolean }>("/api/auth/password/forgot", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: (token: string, password: string) =>
+    jfetch<{ ok: boolean }>("/api/auth/password/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, password }),
+    }),
+  logout: () => jfetch<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+  /** Full-page navigation; the backend redirects back to /pricing?auth=… */
+  githubLoginUrl: "/api/auth/github/login",
 };

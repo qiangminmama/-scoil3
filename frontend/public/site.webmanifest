@@ -1,0 +1,19 @@
+{
+  "name": "Scoil3 三维工坊",
+  "short_name": "Scoil3",
+  "description": "上传照片生成带 PBR 贴图的 3D 模型，支持自动绑定动画与 GLB 导出。",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b0e14",
+  "theme_color": "#0b0e14",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

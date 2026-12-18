@@ -10,6 +10,7 @@ __pycache__/
 # frontend build + deps
 frontend/node_modules/
 frontend/dist/
+frontend/dist-ssr/
 
 # debug chrome profile
 .chrome-oci/
@@ -30,3 +31,7 @@ generated-images/
 # live server snapshot (copied from A host; never commit)
 remote-live/
 remote-snapshot/
+
+env.sh
+/.alipay-sandbox.json
+/.alipay-sandbox.*

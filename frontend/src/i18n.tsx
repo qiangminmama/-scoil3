@@ -28,6 +28,8 @@ const EN: Record<string, string> = {
   "质量原则": "Quality",
   "进入工作台": "Open Studio",
   "提示词建场": "Create from prompt",
+  "生成 3D 模型": "Generate 3D",
+  "Scoil3 三维工坊：照片生成 3D 模型 — Pixal3D 单图重建、PBR 贴图与重投影、自动绑定动画、GLB 导出。": "Scoil3 Studio: turn a single photo into a 3D model with Pixal3D — PBR textures and reprojection, auto-rigging and animation, and GLB export.",
   "灵感来源": "Inspiration",
   // hero
   "PHOTOGRAMMETRY · GPU PIPELINE · UE-READY": "PHOTOGRAMMETRY · GPU PIPELINE · UE-READY",
@@ -490,12 +492,24 @@ interface I18nCtx {
 const Ctx = createContext<I18nCtx>({ lang: "zh", setLang: () => undefined, t: (k) => k });
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [lang, setLangState] = useState<Lang>(
-    () => (localStorage.getItem("sf-lang") as Lang) || "zh",
-  );
+  const [lang, setLangState] = useState<Lang>(() => {
+    try {
+      return typeof localStorage !== "undefined"
+        ? ((localStorage.getItem("sf-lang") as Lang) || "zh")
+        : "zh";
+    } catch {
+      return "zh";
+    }
+  });
   useEffect(() => {
-    localStorage.setItem("sf-lang", lang);
-    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+    try {
+      localStorage.setItem("sf-lang", lang);
+    } catch {
+      /* private mode / SSR */
+    }
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+    }
   }, [lang]);
   const setLang = (l: Lang) => setLangState(l);
   const t = (key: string) => DICTS[lang][key] ?? key;

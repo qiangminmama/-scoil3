@@ -1,15 +1,9 @@
-import { Suspense, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Canvas, useFrame, useLoader } from "@react-three/fiber";
-import { OrbitControls, useProgress } from "@react-three/drei";
-import * as THREE from "three";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
   ArrowRight,
   CheckCircle2,
   Cloud,
-  Cpu,
   Camera,
   PackageCheck,
   ScanLine,
@@ -19,77 +13,9 @@ import {
 import Nav from "../components/Nav";
 import Footer from "../components/Footer";
 import Reveal from "../components/Reveal";
+import HeroShowcase from "../components/HeroShowcase";
 import { api, parseResult, type Job } from "../api";
 import { useI18n } from "../i18n";
-
-/* ---------- hero 3D ---------- */
-
-const HERO_MODEL = api.meshUrl("e75bbb3b908c4b5f89780137ebb10229", true);
-
-function HeroMesh() {
-  const gltf = useLoader(GLTFLoader, HERO_MODEL);
-  const group = useRef<THREE.Group>(null);
-  const inner = useRef<THREE.Group>(null);
-
-  useEffect(() => {
-    const obj = inner.current;
-    if (!obj) return;
-    const box = new THREE.Box3().setFromObject(obj);
-    const size = box.getSize(new THREE.Vector3()).length() || 1;
-    const center = box.getCenter(new THREE.Vector3());
-    obj.position.sub(center);
-    obj.scale.setScalar(6 / size);
-  }, [gltf]);
-
-  useFrame((_, delta) => {
-    if (group.current) group.current.rotation.y += delta * 0.35;
-  });
-
-  return (
-    <group ref={group}>
-      <group ref={inner}>
-        <primitive object={gltf.scene} />
-      </group>
-    </group>
-  );
-}
-
-function HeroCanvas() {
-  const { progress, item } = useProgress();
-  const { t } = useI18n();
-  return (
-    <div className="relative rounded-3xl overflow-hidden border border-white/10 bg-charcoal-surface/60 aspect-[4/3] shadow-glow-soft">
-      <Canvas
-        dpr={[1, 1.5]}
-        camera={{ position: [5, 3.5, 6], fov: 42 }}
-        gl={{ antialias: true, alpha: true }}
-        onCreated={({ gl, scene }) => {
-          gl.toneMapping = THREE.ACESFilmicToneMapping;
-          const pmrem = new THREE.PMREMGenerator(gl);
-          scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-        }}
-      >
-        <ambientLight intensity={0.5} />
-        <directionalLight position={[5, 8, 4]} intensity={1.6} />
-        <Suspense fallback={null}>
-          <HeroMesh />
-        </Suspense>
-        <OrbitControls enableZoom={false} enablePan={false} enableDamping dampingFactor={0.06} />
-      </Canvas>
-      {progress < 100 && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-charcoal-surface/80">
-          <div className="w-40 h-1 rounded bg-white/10 overflow-hidden">
-            <div className="h-full accent-gradient transition-all duration-200" style={{ width: `${progress}%` }} />
-          </div>
-          <div className="text-xs text-slate-500 truncate max-w-[80%]">{item}</div>
-        </div>
-      )}
-      <div className="absolute bottom-3 left-3 px-2.5 py-1 rounded-md bg-black/40 border border-white/10 text-[11px] text-slate-400 backdrop-blur-sm">
-        {t("真实重建资产 · 拖拽旋转")}
-      </div>
-    </div>
-  );
-}
 
 /* ---------- helpers ---------- */
 
@@ -98,15 +24,15 @@ function fmt(n?: number): string {
 }
 
 const STACK = [
-  "COLMAP", "OpenMVS", "three.js", "React", "R3F", "FastAPI",
-  "CUDA", "Python", "SQLite", "Vite", "TypeScript", "Tailwind",
+  "Pixal3D", "TRELLIS.2", "ComfyUI", "UniRig", "Blender", "three.js",
+  "React", "R3F", "FastAPI", "CUDA", "Python", "Vite", "TypeScript",
 ];
 
 const HOW: { no: string; tag: string; title: string; body: string }[] = [
-  { no: "01", tag: "采集", title: "环绕实拍", body: "同一主体 20~150 张不同视角的照片。重叠 70% 以上,主体静止,光照均匀。手机就够。" },
-  { no: "02", tag: "上传", title: "拖进网页", body: "拖拽或选择照片批量上传,自动质检过滤模糊与重复帧,任务即时入队。" },
-  { no: "03", tag: "重建", title: "GPU 全自动管线", body: "V100 上 COLMAP 配准 → OpenMVS 稠密 → 网格 → 16K 纹理,九个阶段进度实时可见。" },
-  { no: "04", tag: "交付", title: "工作台编排导出", body: "3D 工作台查看、变换、素模/线框检查,组合场景一键导出 GLB,直进 UE / Blender。" },
+  { no: "01", tag: "上传", title: "一张照片就够", body: "支持 JPG / PNG / WebP / HEIC / AVIF / JPEG XL，单边 ≥256px；自动抠背景、裁主体、规范化输入。" },
+  { no: "02", tag: "生成", title: "扩散生成形状与 UV", body: "Pixal3D 在 GPU 上完成形状扩散、网格重建、UV 展开与法线 / AO 烘焙，进度直接来自 ComfyUI 执行节点。" },
+  { no: "03", tag: "贴图", title: "PBR 贴图 + 原图重投影", body: "烘焙 4K/8K 贴图；把输入照片按相机拟合重投影回模型，取原图颜色并保留模型高频细节，再做轻度锐化。" },
+  { no: "04", tag: "交付", title: "自动绑定与预设动画", body: "一键 UniRig 预测骨骼与蒙皮，附带待机 / 摇摆 / 弹跳 / 转圈 / 摆动预设动画；导出带动画 GLB，直进引擎。" },
 ];
 
 const PLATFORMS = [
@@ -137,14 +63,40 @@ export default function Home() {
   ).length;
   const totalInputs = results.reduce((acc, x) => acc + (x.res?.inputImages ?? 0), 0);
 
-  const showcase = results
-    .sort((a, b) => (b.res?.geometryReport?.triangles ?? 0) - (a.res?.geometryReport?.triangles ?? 0))
+  const showcasePool = results.filter((x) =>
+    /^pixal-(v1|mv-v1|auto-v1):/.test(x.job.request_key || ""),
+  );
+  const isFeatured = (tags?: string | null) => (tags ?? "").split(/\s+/).includes("featured");
+  const showcase = (showcasePool.length ? showcasePool : results)
+    .sort(
+      (a, b) =>
+        (isFeatured(a.job.tags) ? 0 : 1) - (isFeatured(b.job.tags) ? 0 : 1) ||
+        (b.job.created ?? 0) - (a.job.created ?? 0),
+    )
     .slice(0, 3);
 
+  const qualityLabel: Record<string, string> = { fast: "快速档", standard: "标准档", high: "高清档" };
+  const heroItems = showcase.map(({ job, res }) => {
+    const key = job.request_key || "";
+    const title = key.startsWith("pixal-mv-v1:")
+      ? "多视图转面图生成"
+      : key.startsWith("pixal-auto-v1:")
+        ? "自动转面图生成"
+        : "Pixal3D 单图生成";
+    const meta = [
+      qualityLabel[res?.pixal?.quality ?? ""] ?? res?.pixal?.quality ?? "",
+      res?.pixal?.texture ? `${res.pixal.texture} 贴图` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return { id: job.id, title, meta };
+  });
+
   return (
-    <div className="min-h-screen bg-charcoal text-slate-200">
+    <div className="min-h-screen page-bg text-slate-200">
       <Nav />
 
+      <main id="main">
       {/* ===== hero ===== */}
       <section className="relative pt-36 pb-24 overflow-hidden">
         <div className="absolute inset-0 grid-bg pointer-events-none" />
@@ -157,31 +109,32 @@ export default function Home() {
         />
         <div className="relative max-w-6xl mx-auto px-6 grid lg:grid-cols-2 gap-14 items-center">
           <div>
-            <p className="eyebrow animate-fadeUp">PHOTOGRAMMETRY · GPU PIPELINE · UE-READY</p>
+            <p className="eyebrow animate-fadeUp">单图生成 3D · PBR 贴图 · 自动绑定动画</p>
             <h1 className="text-[56px] md:text-[72px] font-black leading-[1.04] tracking-tight animate-fadeUp">
               <span className="hero-gradient-text">{t("照片进来")}</span>
               <br />
               <span className="hero-gradient-text">{t("3D 资产出去")}</span>
             </h1>
             <p className="mt-7 text-lg text-slate-400 max-w-xl leading-relaxed animate-fadeUp">
-              {t("环绕实拍一组照片,GPU 管线自动完成配准、稠密重建、网格与纹理,")}
-              {t("交付")} <b className="text-slate-200">100% UV</b> {t("的 GLB——直接进 UE、three.js 或 Blender。")}
+              {t("上传一张照片，GPU 上的 Pixal3D 自动生成带 PBR 贴图的 3D 模型：")}
+              <b className="text-slate-200">8192 贴图</b> {t("与")} <b className="text-slate-200">百万面级</b>{" "}
+              {t("网格，一键自动绑定骨骼与预设动画，导出 GLB 直接进 UE、three.js 或 Blender。")}
             </p>
             <p className="mt-3 text-sm text-slate-500 max-w-xl leading-relaxed animate-fadeUp">
-              {t("也可在工作台通过文字提示创建和编辑风格化 3D 场景。")}
+              {t("支持单张照片、1×4 多视图转面图、自动转面图，以及地图生成 3D 场景。")}
             </p>
             <div className="mt-10 flex flex-wrap gap-3 animate-fadeUp">
               <Link
-                to="/studio"
+                to="/generate"
                 className="px-7 py-3.5 rounded-xl accent-gradient text-white font-semibold hover:brightness-110 hover:scale-[1.02] transition shadow-glow-cyan inline-flex items-center gap-2"
               >
-                {t("上传照片开始重建")} <ArrowRight size={16} />
+                {t("上传照片生成 3D")} <ArrowRight size={16} />
               </Link>
               <Link
-                to="/generate"
+                to="/gallery"
                 className="px-7 py-3.5 rounded-xl border border-white/15 text-slate-300 hover:bg-white/5 hover:border-white/25 transition inline-flex items-center gap-2"
               >
-                {t("用提示词生成 3D")}
+                {t("查看作品画廊")}
               </Link>
               <a
                 href="#how"
@@ -192,13 +145,13 @@ export default function Home() {
             </div>
           </div>
           <Reveal delay={120}>
-            <HeroCanvas />
+            <HeroShowcase items={heroItems} />
           </Reveal>
         </div>
       </section>
 
       {/* ===== stack wall ===== */}
-      <section className="border-y border-white/5 py-10 bg-charcoal-surface/40">
+      <section className="relative border-y border-white/[.07] bg-white/[.025] py-10 backdrop-blur-xl">
         <div className="max-w-6xl mx-auto px-6">
           <Reveal>
             <p className="text-center text-xs text-slate-600 mb-6 tracking-[.2em]">
@@ -253,71 +206,73 @@ export default function Home() {
             {t("交付清单里")}<span className="hero-gradient-text">{t("全是真家伙")}</span>
           </h2>
           <p className="h-sub">
-            {t("每一件都是管线真实跑出来的资产:面数、UV 覆盖、耗时全部来自几何报告,不做概念图。")}
+            {t("每一件都是 Pixal3D 真实生成并渲染的缩略图：点开即可在页面里旋转查看完整 3D 模型。")}
           </p>
         </Reveal>
         {error && <p className="text-sm text-red-400/80 mb-6">后端不可达: {error}</p>}
         <div className="grid md:grid-cols-3 gap-5 mt-12">
           {showcase.map(({ job, res }, i) => {
             const g = res?.geometryReport;
-            const isGerrard = job.id.startsWith("b7b025d90d");
-            const name = t(isGerrard ? "Gerrard Hall 大厅" : "村落航拍场景");
+            const key = job.request_key || "";
+            const name = key.startsWith("pixal-mv-v1:")
+              ? t("多视图转面图生成")
+              : key.startsWith("pixal-auto-v1:")
+                ? t("自动转面图生成")
+                : t("Pixal3D 单图生成");
             return (
               <Reveal key={job.id} delay={i * 100}>
-                <div className="glass card-lift rounded-2xl overflow-hidden h-full">
-                  <div
-                    className="h-40 relative"
-                    style={{
-                      background:
-                        "radial-gradient(60% 80% at 50% 35%, rgba(108,140,255,.22), transparent 72%), linear-gradient(160deg,#10141d,#151b28)",
-                    }}
-                  >
-                    <div
-                      className="absolute inset-0 opacity-40"
-                      style={{
-                        backgroundImage:
-                          "linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px)",
-                        backgroundSize: "22px 22px",
+                <Link
+                  to={`/generate?job=${job.id}`}
+                  className="group glass card-lift rounded-2xl overflow-hidden h-full block"
+                >
+                  <div className="relative h-60 overflow-hidden bg-[#0d1119]">
+                    <img
+                      src={`/api/jobs/${job.id}/mesh.png`}
+                      alt={`${name}：带 PBR 贴图的 3D 模型预览`}
+                      loading="lazy"
+                      decoding="async"
+                      onError={(e) => {
+                        e.currentTarget.style.display = "none";
                       }}
+                      className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.05]"
                     />
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      {isGerrard ? (
-                        <Cpu className="text-slate-700 group-hover:text-accent/70 transition-colors" size={44} />
-                      ) : (
-                        <Camera className="text-slate-700 group-hover:text-accent/70 transition-colors" size={44} />
-                      )}
-                    </div>
-                    <span className="absolute top-3 right-3 text-[10.5px] px-2 py-0.5 rounded-full bg-emerald-400/10 text-emerald-300">
-                      {res?.qualityTier ?? "mvs-candidate"}
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0b0e14] via-transparent to-transparent" />
+                    <span className="absolute top-3 right-3 text-[10.5px] px-2 py-0.5 rounded-full bg-black/50 text-emerald-300 backdrop-blur-sm">
+                      {res?.qualityTier ?? "pixal3d"}
+                    </span>
+                    <span className="absolute bottom-3 right-3 rounded-full bg-white/10 px-3 py-1 text-[11px] text-white opacity-0 backdrop-blur-sm transition group-hover:opacity-100">
+                      {t("点击查看 3D")} →
                     </span>
                   </div>
                   <div className="p-5">
                     <div className="font-bold text-sm mb-1">{name}</div>
                     <div className="font-mono text-[11px] text-slate-500">{job.id.slice(0, 16)}</div>
-                    <div className="grid grid-cols-2 gap-x-3 gap-y-1 mt-4 text-xs">
+                    <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
                       <span className="text-slate-500">
                         {t("面")}{" "}
                         <span className="text-slate-300 font-mono">
-                          {g?.triangles ? (g.triangles / 1e6).toFixed(2) + "M" : "—"}
+                          {g?.triangles
+                            ? (g.triangles / 1e6).toFixed(2) + "M"
+                            : res?.pixal?.faces
+                              ? (res.pixal.faces / 1e6).toFixed(2) + "M"
+                              : "—"}
                         </span>
                       </span>
                       <span className="text-slate-500">
-                        UV{" "}
+                        {t("贴图")}{" "}
                         <span className="text-emerald-300 font-mono">
-                          {g?.uvTriangles && g.triangles
-                            ? Math.round((g.uvTriangles / g.triangles) * 100) + "%"
-                            : "—"}
+                          {res?.pixal?.texture ? `${res.pixal.texture}px` : "—"}
                         </span>
                       </span>
                       <span className="text-slate-500">
-                        {t("输入")} <span className="text-slate-300 font-mono">{res?.inputImages ?? "—"} {t("图")}</span>
+                        {t("质量")} <span className="text-slate-300 font-mono">{res?.pixal?.quality ?? "—"}</span>
                       </span>
                       <span className="text-slate-500">
-                        {t("耗时")} <span className="text-slate-300 font-mono">{res?.elapsedSeconds ?? "—"}s</span>
+                        {t("耗时")} <span className="text-slate-300 font-mono">{res?.elapsedSeconds ?? res?.pixal?.seconds ?? "—"}s</span>
                       </span>
                     </div>
                   </div>
-                </div>
+                </Link>
               </Reveal>
             );
           })}
@@ -329,11 +284,11 @@ export default function Home() {
         <Reveal>
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
             {[
-              { label: "已完成任务", value: fmt(completed.length) },
-              { label: "输入照片合计", value: fmt(totalInputs) },
-              { label: "交付三角面合计", value: fmt(totalFaces) },
-              { label: "最大单件面数", value: fmt(maxFaces) },
-              { label: "100% UV 覆盖", value: `${fullUv}/${results.length || 0}` },
+              { label: "已完成任务", value: fmt(jobs.length ? completed.length : undefined) },
+              { label: "输入照片合计", value: fmt(jobs.length ? totalInputs : undefined) },
+              { label: "交付三角面合计", value: fmt(jobs.length ? totalFaces : undefined) },
+              { label: "最大单件面数", value: fmt(jobs.length ? maxFaces : undefined) },
+              { label: "100% UV 覆盖", value: jobs.length ? `${fullUv}/${results.length || 0}` : "—" },
             ].map((s) => (
               <div key={s.label} className="glass card-lift rounded-2xl p-6">
                 <div className="text-[26px] font-bold font-mono">{s.value}</div>
@@ -347,20 +302,20 @@ export default function Home() {
       {/* ===== pipeline capability ===== */}
       <section id="pipeline" className="max-w-6xl mx-auto px-6 py-28">
         <Reveal>
-          <p className="eyebrow">{t("重建管线")}</p>
+          <p className="eyebrow">{t("生成管线")}</p>
           <h2 className="h-display mb-4">
-            {t("3D 重建所需的")}<span className="hero-gradient-text">{t("每一环")}</span>
+            {t("从一张照片到可交付模型,")}<span className="hero-gradient-text">{t("每一环都自动完成")}</span>
           </h2>
-          <p className="h-sub">{t("六环全部在 CUDA 上执行,每环的阈值与开关都暴露为可调参数。")}</p>
+          <p className="h-sub">{t("形状扩散、UV、贴图、重投影、自动绑定与动画，全部在你自己的 GPU 上执行。")}</p>
         </Reveal>
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5 mt-12">
           {[
-            { icon: ScanLine, t: "配准与建图", b: "COLMAP SIFT + 束调整,100/100 全配准实测,阈值全可调" },
-            { icon: Cloud, t: "稠密深度", b: "OpenMVS 深度图融合,分辨率上限可推到 3072" },
-            { icon: Boxes, t: "网格双路径", b: "标准 Delaunay 图割(连通优先)/ 自研 GPU Surface Nets(23 秒全程)" },
-            { icon: PackageCheck, t: "纹理烘焙", b: "16K 图集 + 接缝处理,垃圾位姿视图自动剔除" },
-            { icon: Cpu, t: "全 GPU 执行", b: "特征/匹配/束调整/深度/网格/纹理全程 CUDA" },
-            { icon: Container, t: "自托管", b: "整套系统运行在你自己的机器上,数据不出内网" },
+            { icon: ScanLine, t: "单图生成 3D", b: "Pixal3D + TRELLIS.2 形状扩散 → 网格 → UV → 贴图，一张照片约 3–6 分钟" },
+            { icon: Camera, t: "原图重投影", b: "Blender 拟合相机把原图投回贴图：取原图颜色、保留模型高频细节并轻度锐化" },
+            { icon: PackageCheck, t: "PBR 贴图", b: "4K/8K 基础色 + 法线 + AO，轻量 LOD 与完整模型两种预览可切换" },
+            { icon: Boxes, t: "自动绑定 + 动画", b: "UniRig 预测骨架与蒙皮，附带 5 个预设程序化动画，导出带动画 GLB" },
+            { icon: Cloud, t: "直连资产分发", b: "模型直接从 GPU 机签名分发，导出即可预览，不绕行中转" },
+            { icon: Container, t: "多视图 / 自动转面图", b: "支持 1×4 转面图输入，或单图自动生成转面图后再做多视图重建" },
           ].map((p, i) => (
             <Reveal key={t(p.t)} delay={i * 70}>
               <div className="glass card-lift rounded-2xl p-6 h-full group">
@@ -479,6 +434,8 @@ export default function Home() {
           </div>
         </Reveal>
       </section>
+
+      </main>
 
       <Footer />
     </div>

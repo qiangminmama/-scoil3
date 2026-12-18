@@ -1,0 +1,32 @@
+[
+  {
+    "id": "starter",
+    "name": "体验包",
+    "credits": 3,
+    "amount_cents": 290,
+    "price": "2.90",
+    "unit": 0.97,
+    "note": "先做 3 个场景，验证效果",
+    "highlight": false
+  },
+  {
+    "id": "standard",
+    "name": "标准包",
+    "credits": 12,
+    "amount_cents": 990,
+    "price": "9.90",
+    "unit": 0.82,
+    "note": "最常买的一档，约 ¥0.82 / 次",
+    "highlight": true
+  },
+  {
+    "id": "studio",
+    "name": "工作室包",
+    "credits": 40,
+    "amount_cents": 2990,
+    "price": "29.90",
+    "unit": 0.75,
+    "note": "批量交付，单价最低",
+    "highlight": false
+  }
+]
