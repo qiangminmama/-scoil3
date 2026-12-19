@@ -443,7 +443,7 @@
   "319": {
     "class_type": "UNETLoader",
     "inputs": {
-      "unet_name": "pixal3d_gso_tex1600.safetensors",
+      "unet_name": "pixal3d_gso_tex1600_s1024.safetensors",
       "weight_dtype": "default"
     }
   },
