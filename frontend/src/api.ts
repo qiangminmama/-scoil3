@@ -61,6 +61,9 @@ export interface JobResult {
     texture_size?: number[];
   } | null;
   smart?: {
+    topology?: "voxel" | "quadriflow";
+    boundaryEdges?: number;
+    nonManifoldEdges?: number;
     inputFaces?: number;
     faces?: number;
     quads?: number;

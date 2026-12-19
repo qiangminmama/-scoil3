@@ -68,6 +68,35 @@ def _bbox_gap(a, b):
     return math.sqrt(total)
 
 
+def valid_surface_faces(positions, faces):
+    """Drop exactly collapsed triangles and same-winding index duplicates.
+
+    Do not merge close vertices or opposite sides of thin geometry. Process
+    coordinates in chunks so the extra work stays bounded on 2M-face exports.
+    """
+    import numpy as np
+    vertices = np.asarray(positions, dtype=np.float64)
+    if not np.isfinite(vertices).all():
+        raise ValueError("non-finite vertex positions")
+    ids = np.asarray(faces, dtype=np.uint32)
+    keep = np.ones(len(ids), dtype=bool)
+    for start in range(0, len(ids), 65536):
+        block = ids[start:start + 65536]
+        a, b, c = vertices[block].transpose(1, 0, 2)
+        keep[start:start+len(block)] = np.any(np.cross(b-a, c-a) != 0, axis=1)
+    collapsed = int(len(ids) - keep.sum())
+    # Rotate to the smallest vertex index without reversing winding.
+    rotation = (ids.argmin(axis=1)[:, None] + np.arange(3)) % 3
+    canonical = np.take_along_axis(ids, rotation, axis=1)
+    del rotation
+    packed = np.ascontiguousarray(canonical).view("V12").ravel()
+    _, first = np.unique(packed, return_index=True)
+    unique = np.zeros(len(ids), dtype=bool)
+    unique[first] = True
+    duplicate = int(np.count_nonzero(keep & ~unique))
+    return [faces[i] for i in np.flatnonzero(keep & unique)], collapsed, duplicate
+
+
 def run(source, output, report, preserve_components=False,
         remove_floating=False, floating_margin=0.15,
         max_floating_area_ratio=0.15):
@@ -85,19 +114,14 @@ def run(source, output, report, preserve_components=False,
     original_count = len(indices) // 3
     faces = [tuple(indices[i:i + 3]) for i in range(0, len(indices), 3)]
     del indices
-    # GLB exporters duplicate vertices along UV seams. Weld exact positions for
-    # connectivity analysis while preserving the original indexed UV geometry.
-    canonical = {}
-    welded = []
-    for position in positions:
-        welded.append(canonical.setdefault(position, len(canonical)))
-    # Test exact coincident vertices after seam welding. No distance threshold:
-    # neighbouring hair strands and thin edges must stay distinct.
+    collapsed = duplicates = 0
     if remove_floating:
-        faces = [(a, b, c) for a, b, c in faces
-                 if welded[a] != welded[b] and welded[a] != welded[c] and welded[b] != welded[c]]
+        faces, collapsed, duplicates = valid_surface_faces(positions, faces)
     if not faces:
         raise ValueError("no non-degenerate triangles")
+    # Weld exact positions for connectivity only. Preserve original UV seams.
+    canonical = {}
+    welded = [canonical.setdefault(position, len(canonical)) for position in positions]
     neighbors = [[] for _ in canonical]
     del canonical
     for face_index, face in enumerate(faces):
@@ -120,7 +144,7 @@ def run(source, output, report, preserve_components=False,
         components.append(component)
     del neighbors, seen, welded
     components.sort(key=len, reverse=True)
-    total = len(indices) // 3
+    total = len(faces)
     largest_ratio = len(components[0]) / total if total else 0.0
     # A single-photo subject is normally one dominant component. A multi-view
     # scene legitimately contains several disconnected surfaces (ground, walls,
@@ -232,7 +256,8 @@ def run(source, output, report, preserve_components=False,
     output.write_bytes(raw)
     result = {"componentCountBefore": len(components),
               "componentCountAfter": len(keep_components),
-              "facesBefore": original_count, "collapsedFacesRemoved": original_count - total,
+              "facesBefore": original_count, "collapsedFacesRemoved": collapsed,
+              "duplicateFacesRemoved": duplicates,
               "facesAfter": len(keep), "removedFaces": original_count - len(keep),
               "primaryFaceRatio": largest_ratio,
               "primaryBounds": bounds,

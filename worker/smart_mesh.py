@@ -28,6 +28,7 @@ def parse_args():
     ap.add_argument("--target-faces", type=int, default=12000)
     ap.add_argument("--texture-size", type=int, default=2048)
     ap.add_argument("--max-source-faces", type=int, default=200000)
+    ap.add_argument("--detail", action="store_true")
     return ap.parse_args(argv)
 
 
@@ -91,40 +92,65 @@ def main() -> int:
     # manifold cage first, keeping the untouched original high-poly mesh as the
     # texture-bake source.
     max_dim = max(low.dimensions) or 1.0
-    octree = low.modifiers.new("octree_cage", "REMESH")
-    octree.mode = "SMOOTH"
-    octree.octree_depth = 7
-    octree.scale = 0.9
-    octree.threshold = 0.1
-    octree.use_remove_disconnected = True
-    octree.use_smooth_shade = False
-    bpy.ops.object.modifier_apply(modifier=octree.name)
+    if args.detail:
+        # Keep the original silhouette. Merge UV splits only on the working
+        # copy before voxelisation, leaving the texture source untouched.
+        import numpy as np
+        positions = np.empty(len(low.data.vertices)*3, dtype=np.float32)
+        low.data.vertices.foreach_get("co", positions)
+        corners = np.empty(len(low.data.loops), dtype=np.int32)
+        low.data.loops.foreach_get("vertex_index", corners)
+        if len(corners) != len(low.data.polygons)*3:
+            raise ValueError("Detail retopology needs triangles")
+        verts, inverse = np.unique(positions.reshape(-1,3),axis=0,return_inverse=True)
+        faces = inverse.reshape(-1)[corners].reshape(-1,3)
+        cage = bpy.data.meshes.new("WeldedCage")
+        cage.from_pydata(verts.tolist(), [], faces.tolist())
+        cage.update()
+        low.data = cage
+        del verts, inverse, positions, corners, faces
+    else:
+        octree = low.modifiers.new("octree_cage", "REMESH")
+        octree.mode = "SMOOTH"
+        octree.octree_depth = 7
+        octree.scale = 0.9
+        octree.threshold = 0.1
+        octree.use_remove_disconnected = True
+        octree.use_smooth_shade = False
+        bpy.ops.object.modifier_apply(modifier=octree.name)
 
-    bm = bmesh.new()
-    bm.from_mesh(low.data)
-    for _ in range(8):
-        bm.edges.ensure_lookup_table()
-        bad_edges = [e for e in bm.edges if not e.is_manifold]
-        if not bad_edges:
-            break
-        bad_faces = set()
-        for edge in bad_edges:
-            bad_faces.update(edge.link_faces)
-        bmesh.ops.delete(bm, geom=list(bad_faces), context="FACES")
-        bm.edges.ensure_lookup_table()
-        boundary = [e for e in bm.edges if e.is_boundary]
-        if boundary:
-            bmesh.ops.holes_fill(bm, edges=boundary, sides=0)
-        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    bm.to_mesh(low.data)
-    bm.free()
-    low.data.update()
+        bm = bmesh.new()
+        bm.from_mesh(low.data)
+        for _ in range(8):
+            bm.edges.ensure_lookup_table()
+            bad_edges = [e for e in bm.edges if len(e.link_faces) > 2]
+            if not bad_edges:
+                break
+            bad_faces = set()
+            for edge in bad_edges:
+                bad_faces.update(edge.link_faces)
+            bmesh.ops.delete(bm, geom=list(bad_faces), context="FACES")
+            bm.edges.ensure_lookup_table()
+            boundary = [e for e in bm.edges if e.is_boundary]
+            if boundary:
+                bmesh.ops.holes_fill(bm, edges=boundary, sides=4)
+            bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        bm.to_mesh(low.data)
+        bm.free()
+        low.data.update()
 
-    # Voxel pass closes any remaining bad vertices and yields a single clean
-    # manifold component.
+    # Open garments, leaves and thin shells disappear in a signed volume.
+    # Give the working surface a small thickness before rebuilding the cage.
+    resolution = min(256, max(96, round(140 * math.sqrt(args.target_faces / 24000))))
+    if args.detail:
+        shell = low.modifiers.new("protect_sheets", "SOLIDIFY")
+        shell.thickness = 1.65 * max_dim / resolution
+        shell.offset = 0
+        shell.use_rim = True
+        bpy.ops.object.modifier_apply(modifier=shell.name)
     voxel = low.modifiers.new("manifold_voxel", "REMESH")
     voxel.mode = "VOXEL"
-    voxel.voxel_size = max_dim / 200.0
+    voxel.voxel_size = max_dim / (resolution if args.detail else 200.0)
     voxel.adaptivity = 0.0
     bpy.ops.object.modifier_apply(modifier=voxel.name)
 
@@ -148,8 +174,14 @@ def main() -> int:
                         stack.append(nf)
         comps.append(fs)
     comps.sort(key=len, reverse=True)
-    if len(comps) > 1:
-        bmesh.ops.delete(bm, geom=[f for c in comps[1:] for f in c], context="FACES")
+    if not comps:
+        raise RuntimeError("voxel cage has no faces")
+    # Keep small disconnected accessories in the detailed version. Only
+    # discard specks too small for the requested retopology budget.
+    cutoff = 8 if args.detail else len(comps[0])
+    discarded = [c for c in comps[1:] if not args.detail or len(c) < cutoff]
+    if discarded:
+        bmesh.ops.delete(bm, geom=[f for c in discarded for f in c], context="FACES")
     loose = [v for v in bm.verts if not v.link_faces]
     if loose:
         bmesh.ops.delete(bm, geom=loose, context="VERTS")
@@ -188,27 +220,31 @@ def main() -> int:
     low.select_set(True)
     bpy.context.view_layer.objects.active = low
 
-    # QuadriFlow rejects edges shorter than 1e-4 (absolute units). Scale the
-    # working cage up during remeshing, then scale it back for baking.
-    scale_factor = max(1.0, 5e-4 / max(min_edge, 1e-12))
-    scale_factor = min(scale_factor, 1e6)
-    low.scale = (scale_factor,) * 3
-    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
-    bpy.context.view_layer.update()
+    if args.detail:
+        t1 = time.time()
+        print(f"smart_mesh: detailed voxel cage {len(low.data.polygons)}", flush=True)
+    else:
+        # QuadriFlow rejects edges shorter than 1e-4 (absolute units). Scale the
+        # working cage up during remeshing, then scale it back for baking.
+        scale_factor = max(1.0, 5e-4 / max(min_edge, 1e-12))
+        scale_factor = min(scale_factor, 1e6)
+        low.scale = (scale_factor,) * 3
+        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+        bpy.context.view_layer.update()
 
-    t1 = time.time()
-    print(f"smart_mesh: cage faces={len(low.data.polygons)} scale={scale_factor:.0f}; quadriflow start target={args.target_faces}", flush=True)
-    bpy.ops.object.quadriflow_remesh(
-        mode="FACES",
-        target_faces=int(args.target_faces),
-        use_mesh_symmetry=True,
-        use_preserve_sharp=True,
-        use_preserve_boundary=False,
-        smooth_normals=False,
-        seed=0,
-    )
-    low.scale = (1.0 / scale_factor,) * 3
-    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+        t1 = time.time()
+        print(f"smart_mesh: cage faces={len(low.data.polygons)} scale={scale_factor:.0f}; quadriflow start target={args.target_faces}", flush=True)
+        bpy.ops.object.quadriflow_remesh(
+            mode="FACES",
+            target_faces=int(args.target_faces),
+            use_mesh_symmetry=not args.detail,
+            use_preserve_sharp=True,
+            use_preserve_boundary=False,
+            smooth_normals=False,
+            seed=0,
+        )
+        low.scale = (1.0 / scale_factor,) * 3
+        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
     # Make sure the retopologized mesh faces and shades outward consistently.
     bm = bmesh.new()
     bm.from_mesh(low.data)
@@ -224,8 +260,18 @@ def main() -> int:
     bpy.ops.object.shade_smooth()
     t2 = time.time()
     low_faces = len(low.data.polygons)
+    if not 0 < low_faces <= (4 if args.detail else 2) * args.target_faces:
+        raise RuntimeError("Empty or oversized cage")
     tri_faces = sum(1 for p in low.data.polygons if len(p.vertices) == 3)
-    print(f"smart_mesh: quadriflow done faces={low_faces} tris={tri_faces} in {t2-t1:.1f}s", flush=True)
+    quad_faces = sum(1 for p in low.data.polygons if len(p.vertices) == 4)
+    check = bmesh.new()
+    check.from_mesh(low.data)
+    boundary_count = sum(edge.is_boundary for edge in check.edges)
+    nonmanifold_count = sum(len(edge.link_faces) > 2 for edge in check.edges)
+    check.free()
+    if args.detail and (boundary_count or nonmanifold_count):
+        raise RuntimeError(f"invalid detail cage: {boundary_count} boundary, {nonmanifold_count} nonmanifold")
+    print(f"smart_mesh: topology done faces={low_faces} tris={tri_faces} in {t2-t1:.1f}s", flush=True)
 
     # Fresh UV atlas for the retopologized mesh.
     while low.data.uv_layers:
@@ -305,7 +351,8 @@ def main() -> int:
     def bake_selected_to_active(image, bake_type, pass_filter=None, margin=8):
         set_active_image(image)
         kwargs = dict(type=bake_type, margin=margin, use_selected_to_active=True,
-                      cage_extrusion=0.0, max_ray_distance=0.0, use_clear=True)
+                      cage_extrusion=max_dim * 0.005 if args.detail else 0.0,
+                      max_ray_distance=max_dim * 0.035 if args.detail else 0.0, use_clear=True)
         if pass_filter is not None:
             kwargs["pass_filter"] = pass_filter
         bpy.ops.object.bake(**kwargs)
@@ -374,10 +421,15 @@ def main() -> int:
         "inputFaces": src_faces,
         "faces": low_faces,
         "triangles": tri_faces,
-        "quads": low_faces - tri_faces,
+        "quads": quad_faces,
+        "detail": args.detail,
+        "topology": "voxel" if args.detail else "quadriflow",
+        "cageComponentsKept": len(comps) - len(discarded),
+        "boundaryEdges": boundary_count,
+        "nonManifoldEdges": nonmanifold_count,
         "textureSize": size,
         "bytes": out.stat().st_size,
-        "quadriflowSeconds": round(t2 - t1, 1),
+        "quadriflowSeconds": 0 if args.detail else round(t2 - t1, 1),
         "uvSeconds": round(t3 - t2, 1),
         "bakeSeconds": round(t4 - t3, 1),
         "totalSeconds": round(t5 - t0, 1),

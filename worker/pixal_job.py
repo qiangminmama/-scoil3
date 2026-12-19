@@ -688,6 +688,36 @@ def wait(prompt_id: str, timeout: int = 3600, tick=None) -> dict:
     raise RuntimeError("timeout waiting for ComfyUI")
 
 
+def smart_asset(workspace, target, script, quality, log):
+    """Only publish a completed bake. Retry the standard cage on detail failure."""
+    for detail in ([True, False] if quality == "high" else [False]):
+        candidate = target.with_name(f"smart-{uuid.uuid4().hex}.glb")
+        command = [BLENDER, "-b", "--factory-startup", "--python-exit-code", "1",
+                   "--python", str(script), "--", "--input", str(target), "--output", str(candidate),
+                   "--target-faces", str(SMART_FACES * (2 if detail else 1)),
+                   "--texture-size", str(SMART_TEXTURE)]
+        if detail:
+            command.append("--detail")
+        try:
+            completed = subprocess.run(command, cwd=str(workspace), stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT, text=True, timeout=600)
+            report = next((json.loads(line[len("SMART_RESULT "):])
+                           for line in completed.stdout.splitlines() if line.startswith("SMART_RESULT ")), None)
+            if (completed.returncode or not report or not valid_projection_file(candidate)
+                    or not report.get("faces") or report.get("nonManifoldEdges", 0)
+                    or (detail and report.get("boundaryEdges", 0))):
+                log(f"smart: rejected detail={detail} {completed.stdout[-320:]}")
+                continue
+            candidate.replace(target.with_name("smart.glb"))
+            log(f"smart: {report}")
+            return report
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            log(f"smart: detail={detail} failed: {exc}")
+        finally:
+            candidate.unlink(missing_ok=True)
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--image", required=True)
@@ -883,20 +913,7 @@ def main() -> int:
             report("smart_mesh", promptId=prompt_id, elapsedSeconds=int(time.time() - started))
             log("smart: running QuadriFlow retopology")
             try:
-                completed = subprocess.run(
-                    [BLENDER, "-b", "--factory-startup", "--python", str(script), "--",
-                     "--input", str(target), "--output", str(workspace / "mvs" / "smart.glb"),
-                     "--target-faces", str(SMART_FACES), "--texture-size", str(SMART_TEXTURE)],
-                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=600,
-                )
-                for line in completed.stdout.splitlines():
-                    if line.startswith("SMART_RESULT "):
-                        try:
-                            smart_report = json.loads(line[len("SMART_RESULT "):])
-                        except ValueError:
-                            smart_report = None
-                tail = completed.stdout.splitlines()[-1] if completed.stdout.splitlines() else ""
-                log(f"smart: exit {completed.returncode} {tail[:160]}")
+                smart_report = smart_asset(workspace, target, script, args.quality, log)
             except Exception as exc:
                 log(f"smart: failed ({exc})")
         else:

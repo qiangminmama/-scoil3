@@ -923,7 +923,7 @@ export default function GenerateModel() {
                       <Download size={12} /> 预览 GLB
                     </a>
                     {result?.smart && (
-                      <a href={api.smartMeshUrl(job.id)} download className="btn-quiet text-emerald-300" title="QuadriFlow 四边面重拓扑 + 自动 UV + 贴图烘焙">
+                      <a href={api.smartMeshUrl(job.id)} download className="btn-quiet text-emerald-300" title="轻量网格 · 自动 UV 和烘焙贴图">
                         <Download size={12} /> 智能网格
                       </a>
                     )}
@@ -1100,7 +1100,7 @@ export default function GenerateModel() {
                 </a>
                 {result?.smart && (
                   <a href={api.smartMeshUrl(job.id)} download className="btn-ghost">
-                    <Download size={15} /> 智能网格 GLB（{result.smart.faces?.toLocaleString()} 四边面）
+                    <Download size={15} /> 智能网格 GLB（{result.smart.topology === "voxel" ? "细节版 · " : ""}{result.smart.faces?.toLocaleString()} 面）
                   </a>
                 )}
                 <Link to={`/embed/${job.id}`} className="btn-ghost">
