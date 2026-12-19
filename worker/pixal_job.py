@@ -111,6 +111,9 @@ BAKE_HIGH_POLY = os.environ.get("SF_BAKE_HIGH_POLY", "241")
 # OOMs on the 10GB card, so an intermediate DecimateMesh output (186n) keeps
 # the raw surface at a face budget that fits while carrying far more detail.
 NORMAL_HIGH_POLY_FACES = int(os.environ.get("SF_NORMAL_HIGH_POLY_FACES", "4000000"))
+# High tier runs after FreeVramJoin has released model VRAM, so it can keep a
+# larger slice of the decoded shape for the 4096 normal bake.
+HIGH_NORMAL_HIGH_POLY_FACES = int(os.environ.get("SF_HIGH_NORMAL_HIGH_POLY_FACES", "8000000"))
 # Fine-tuned texture/normal super-resolution models on the GPU host.
 SR_ENHANCE = os.environ.get("SF_SR_ENHANCE", "1") != "0"
 SR_BASE_MODEL = os.environ.get("SF_SR_BASE_MODEL", "/opt/wm-data/sr/models/base_x4_finetune.pth")
@@ -207,14 +210,15 @@ def apply_quality(prompt: dict, quality: str) -> dict:
     if "224" in prompt:
         prompt["224"]["inputs"]["resolution"] = spec["normal"]
         prompt["224"]["inputs"]["cage_distance"] = NORMAL_CAGE
-        if "92" in prompt and NORMAL_HIGH_POLY_FACES > 0:
+        normal_faces = HIGH_NORMAL_HIGH_POLY_FACES if quality == "high" else NORMAL_HIGH_POLY_FACES
+        if "92" in prompt and normal_faces > 0:
             mesh_src = (["free_join", 0] if "free_join" in prompt else
                         ["free_shape", 0] if "free_shape" in prompt else ["92", 0])
             prompt["186n"] = {
                 "class_type": "DecimateMesh",
                 "inputs": {
                     "mesh": mesh_src,
-                    "target_face_count": NORMAL_HIGH_POLY_FACES,
+                    "target_face_count": normal_faces,
                     "placement_mode": "midpoint",
                 },
             }

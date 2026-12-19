@@ -24,7 +24,7 @@ def test_normal_bake_uses_decimated_decoded_shape():
     assert result["202"]["class_type"] == "GetMeshInfo"
     assert result["202"]["inputs"]["mesh"] == ["92", 0]
     assert result["92"]["class_type"] == "VaeDecodeShapeTrellis"
-    assert node["inputs"]["target_face_count"] == pixal_job.NORMAL_HIGH_POLY_FACES
+    assert node["inputs"]["target_face_count"] == pixal_job.HIGH_NORMAL_HIGH_POLY_FACES
     # AO still reads the cheaper remesh surface.
     assert result["233"]["inputs"]["high_poly"] == [pixal_job.BAKE_HIGH_POLY, 0]
     assert result["186"]["inputs"]["target_face_count"] == 2_000_000
